@@ -1,0 +1,278 @@
+<!doctype html>
+<!-- Sprite bake for n4-office: the typist's typewriter and arms (three.js, same toon ramp + lights as the dwarf bake).
+     Rendered with one orthographic camera that sits exactly on the painting: every cell covers the plate rectangle REG,
+     so a cell is drawn at REG's plate position (the carriage and paper cells get a runtime offset along TRAVEL).
+     Served from ~/Projects by tools/bake_typist.mjs; three.js comes from n4-termwall/vendor. -->
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:transparent}</style></head><body>
+<script type="module">
+import * as THREE from '/n4-termwall/vendor/three.module.js';
+
+const P = new URLSearchParams(location.search);
+const num = (k, d) => (P.has(k) ? +P.get(k) : d);
+const PPU = num('ppu', 2);                            // v2: 2 px per plate px (screen is ~1.49x), MSAA below
+const DX = num('dx', -28);                          // the man moves this far left of where he was painted
+const REG = { x: 922, y: 584, w: 222, h: 124 };     // plate rectangle every cell covers (v2: typewriter + lamp + arms)
+const TX = num('tx', 1044), TY = num('ty', 687);    // typewriter base centre on the counter (plate)
+const PITCH = num('pitch', 0.16);                   // camera looks down a little (counter top shows as a strip)
+const YAW = num('yaw', -0.92);                      // keyboard turned toward the man (left, toward us)
+const TS = num('ts', 1.28);                         // typewriter scale (plate units per model unit)
+
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.setClearColor(0x000000, 0);
+renderer.setPixelRatio(1);
+renderer.setSize(REG.w * PPU, REG.h * PPU, false);
+const scene = new THREE.Scene();
+const sp = Math.sin(PITCH), cp = Math.cos(PITCH);
+const camera = new THREE.OrthographicCamera(REG.x - TX, REG.x + REG.w - TX, TY - REG.y, TY - REG.y - REG.h, 1, 4000);
+camera.position.set(0, 2000 * sp, 2000 * cp); camera.rotation.x = -PITCH;
+// world point for a plate position (px, py) at depth z (z > 0 = toward us)
+const at = (px, py, z) => new THREE.Vector3(px - TX, (TY - py + z * sp) / cp, z);
+// plate position of a world point
+const toPlate = (v) => [TX + v.x, TY - (v.y * cp - v.z * sp)];
+
+// ---- lights and toon ramp: dwarf bake (dwarfs.js), inside-the-shop warm tint ----
+scene.add(new THREE.HemisphereLight(0x8fa6b8, 0x2a2118, 1.1));
+const shop = new THREE.DirectionalLight(0xffe3a8, 2.2); shop.position.set(200, 300, -600); scene.add(shop);
+const night = new THREE.DirectionalLight(0x9fb4d0, 0.9); night.position.set(-300, 500, 800); scene.add(night);
+const ceil = new THREE.DirectionalLight(0xfff0c8, 1.2); ceil.position.set(60, 900, 120); scene.add(ceil);   // the strip lights over the counter
+const ramp = new THREE.DataTexture(new Uint8Array([70, 70, 70, 255, 150, 150, 150, 255, 235, 235, 235, 255]), 3, 1);
+ramp.minFilter = ramp.magFilter = THREE.NearestFilter; ramp.needsUpdate = true;
+const WARM = new THREE.Color(0.86, 0.74, 0.6);
+const mat = (c, warm = 1) => new THREE.MeshToonMaterial({ color: new THREE.Color(c).lerp(new THREE.Color(c).multiply(WARM), warm), gradientMap: ramp });
+const flat = (c) => new THREE.MeshBasicMaterial({ color: c });
+
+// ---------------- the typewriter (model units ~ 1 plate px; front = +z = keys, typist's left = -x) ----------------
+const tw = new THREE.Group(); scene.add(tw);
+const base = new THREE.Group(), carriage = new THREE.Group(), paper = new THREE.Group();
+tw.add(base); tw.add(carriage); tw.add(paper);
+const metal = mat(0x2a302c), metalHi = mat(0x4a514b), chrome = mat(0xb9b3a2, 0.5), rubber = mat(0x121413), recess = mat(0x0b0d0c);
+const add = (g, geo, m, x, y, z) => { const k = new THREE.Mesh(geo, m); k.position.set(x, y, z); g.add(k); return k; };
+{
+  // body: side profile (z, y) extruded across x
+  const s = new THREE.Shape();
+  s.moveTo(17, 0); s.lineTo(17, 3.5); s.lineTo(15, 4.2); s.lineTo(2, 11.5); s.lineTo(-4, 14.5); s.lineTo(-15, 15); s.lineTo(-17, 13); s.lineTo(-17, 0); s.lineTo(17, 0);
+  const g = new THREE.ExtrudeGeometry(s, { depth: 44, bevelEnabled: true, bevelThickness: 1, bevelSize: 1, bevelSegments: 2 });
+  g.translate(0, 0, -22); g.rotateY(-Math.PI / 2);      // extrusion along x, profile in (z, y)
+  const body = new THREE.Mesh(g, metal); body.scale.set(1, 1, 1); base.add(body);
+  // fix orientation: after rotateY(-90°) shape x→ -z... flip so the slope faces +z
+  add(base, new THREE.BoxGeometry(45, 0.6, 0.6), chrome, 0, 3.9, 16.6);            // chrome lip under the space bar
+  add(base, new THREE.BoxGeometry(3, 1.2, 30), metalHi, -23.4, 1.2, 0);             // feet rails
+  add(base, new THREE.BoxGeometry(3, 1.2, 30), metalHi, 23.4, 1.2, 0);
+  // typebar basket (dark half-moon under the print point) + resting bars
+  const bk = add(base, new THREE.CylinderGeometry(9, 9, 1.2, 24, 1, false, -Math.PI / 2, Math.PI), recess, 0, 14.6, -2);
+  for (let i = 0; i < 9; i++) {
+    const a = -1.2 + i * 0.3, bar = add(base, new THREE.BoxGeometry(0.5, 0.5, 8), chrome, Math.sin(a) * 5, 15.2, -2 + Math.cos(a) * 4);
+    bar.rotation.y = a;
+  }
+  // ribbon spools
+  for (const x of [-13, 13]) { add(base, new THREE.CylinderGeometry(4, 4, 1.6, 16), mat(0x3a2418), x, 16, -4); add(base, new THREE.CylinderGeometry(1.2, 1.2, 2, 8), chrome, x, 16.4, -4); }
+  add(base, new THREE.BoxGeometry(26, 1.4, 0.5), mat(0x6a1c16), 0, 16.6, -4);       // the ribbon between them
+}
+// keys: 4 stepped rows, cream caps with dark rims; one key per strike variant is pressed
+const keys = [];
+const ROWS_Z = [13.5, 10.8, 8.1, 5.4], ROWS_Y = [5.6, 7.1, 8.6, 10.1], NK = [10, 10, 9, 9];
+for (let r = 0; r < 4; r++) for (let i = 0; i < NK[r]; i++) {
+  const x = (i - (NK[r] - 1) / 2) * 4.2 + r * 0.8;
+  const k = new THREE.Group(); k.position.set(x, ROWS_Y[r], ROWS_Z[r]); base.add(k);
+  add(k, new THREE.CylinderGeometry(1.7, 1.7, 0.9, 14), mat(0x111312), 0, 0.2, 0);
+  add(k, new THREE.CylinderGeometry(1.35, 1.35, 1.0, 14), mat(0xe2dbc2, 0.6), 0, 0.35, 0);
+  add(k, new THREE.CylinderGeometry(0.35, 0.35, 4, 6), chrome, 0, -2, -0.5);
+  keys.push(k);
+}
+const space = add(base, new THREE.BoxGeometry(24, 1, 1.6), mat(0xd8cfb4, 0.6), 0, 4.6, 16.2);
+// the striking typebar: hinged at the basket front, swings up to the print point on the platen
+const strike = new THREE.Group(); strike.userData.len = 1; base.add(strike);
+add(strike, new THREE.BoxGeometry(0.9, 1, 0.9), mat(0xe8e2cf, 0.3), 0, 0.5, 0);
+add(strike, new THREE.BoxGeometry(1.6, 1.6, 1.2), mat(0xe8e2cf, 0.3), 0, 1, 0);      // the type slug at its tip
+const PRINT = new THREE.Vector3(0, 20.5, -2.2);                                         // where the bar hits the platen
+// carriage: platen, knobs, rail, return lever (typist's left = -x)
+add(carriage, new THREE.CylinderGeometry(4.6, 4.6, 50, 20), rubber, 0, 20, -7).rotation.z = Math.PI / 2;
+for (const x of [-27, 27]) { add(carriage, new THREE.CylinderGeometry(5.2, 5.2, 3, 18), metal, x, 20, -7).rotation.z = Math.PI / 2;
+                             add(carriage, new THREE.CylinderGeometry(3.2, 3.2, 1, 14), chrome, x + Math.sign(x) * 2, 20, -7).rotation.z = Math.PI / 2; }
+add(carriage, new THREE.BoxGeometry(56, 2, 9), metalHi, 0, 15.6, -8);
+add(carriage, new THREE.BoxGeometry(40, 0.6, 1.4), chrome, 0, 24.4, -3);              // paper bail
+const lever = new THREE.Group(); lever.position.set(-26, 22, -4); carriage.add(lever);
+const lv = add(lever, new THREE.BoxGeometry(1.2, 1.2, 12), chrome, -1, 2.5, 5); lv.rotation.x = -0.45;
+add(lever, new THREE.SphereGeometry(1.4, 8, 6), chrome, -1, 5, 10.5);
+// paper: a sheet coming up out of the platen, curling slightly back; paperN = after N line feeds (taller above the platen)
+const pm = new THREE.MeshToonMaterial({ color: 0xd9d0b2, gradientMap: ramp, side: THREE.DoubleSide });
+function setPaper(hgt) {
+  paper.clear();
+  const g = new THREE.PlaneGeometry(28, hgt, 1, 10), pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) { const y = pos.getY(i) + hgt / 2; pos.setY(i, y); pos.setZ(i, -0.010 * y * y); }
+  g.computeVertexNormals();
+  add(paper, g, pm, 0, 20, -11.5).rotation.x = -0.12;
+}
+const PAPER_H = (n) => 22 + n * 1.9;
+setPaper(PAPER_H(0));
+tw.position.copy(at(TX, TY, 0)); tw.rotation.y = YAW; tw.scale.setScalar(TS);
+// ---------------- v2: the green banker's lamp on the counter, right of the machine (always on) ----------------
+const LX = num('lx', 1106), LY = num('ly', 689), LZ = num('lz', -10), LYAW = num('lyaw', -0.28), LS = num('ls', 1.0);
+const lamp = new THREE.Group(); scene.add(lamp);
+{
+  const brass = mat(0xb48c3c, 0.25), brassHi = mat(0xd9b862, 0.2);
+  // emerald glass: a finer toon ramp than the rest so the half-cylinder reads round, a little light from inside
+  const gr = new THREE.DataTexture(new Uint8Array([45, 45, 45, 255, 95, 95, 95, 255, 150, 150, 150, 255, 205, 205, 205, 255, 250, 250, 250, 255]), 5, 1);
+  gr.minFilter = gr.magFilter = THREE.NearestFilter; gr.needsUpdate = true;
+  const glass = new THREE.MeshToonMaterial({ color: 0x168a4e, emissive: 0x06301b, gradientMap: gr, side: THREE.DoubleSide });
+  const b0 = add(lamp, new THREE.CylinderGeometry(10, 11, 2.2, 28), brass, 0, 1.1, 0); b0.scale.z = 0.62;
+  const b1 = add(lamp, new THREE.CylinderGeometry(6.5, 7.5, 1.4, 24), brassHi, 0, 2.9, -1); b1.scale.z = 0.62;
+  add(lamp, new THREE.CylinderGeometry(0.95, 1.1, 21, 10), brass, 0, 13.5, -3);              // stem
+  add(lamp, new THREE.SphereGeometry(1.5, 10, 8), brassHi, 0, 24, -3);                         // the knuckle
+  const armL = add(lamp, new THREE.CylinderGeometry(0.7, 0.7, 5, 8), brass, 0, 24.5, -0.6); armL.rotation.x = Math.PI / 2;
+  // the shade: a half cylinder lying along x, closed with half discs, brass bands along both lower edges
+  const sh = new THREE.Group(); sh.position.set(0, 25.5, 1.5); sh.rotation.x = num('tilt', 0.38); lamp.add(sh);
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(8, 8, 38, 32, 1, true, -Math.PI / 2, Math.PI), glass);
+  body.rotation.z = Math.PI / 2; body.rotation.y = 0; sh.add(body);
+  for (const x of [-19, 19]) { const cap = new THREE.Mesh(new THREE.CircleGeometry(8, 24, 0, Math.PI), glass); cap.position.x = x; cap.rotation.y = Math.PI / 2; sh.add(cap); }
+  for (const z of [-7.9, 7.9]) add(sh, new THREE.BoxGeometry(38.6, 0.9, 0.9), brassHi, 0, 0.2, z);
+  // the warm light under the rim, seen past the lower edge
+  const leak = new THREE.Mesh(new THREE.BoxGeometry(36, 0.7, 14), new THREE.MeshBasicMaterial({ color: 0xfff1c4 })); leak.position.set(0, -0.2, 0); sh.add(leak);
+  // pull chain at the right end
+  for (let i = 0; i < 6; i++) add(sh, new THREE.SphereGeometry(0.42, 6, 4), brassHi, 13, -1.2 - i * 1.15, 6.6);
+  add(sh, new THREE.CylinderGeometry(0.7, 0.5, 2, 8), brassHi, 13, -9, 6.6);
+}
+lamp.position.copy(at(LX, LY, LZ)); lamp.rotation.y = LYAW; lamp.scale.setScalar(LS);
+// its light on the machine and the arms (all cells: the lamp is always on)
+const bulb = new THREE.PointLight(0xffd79a, num('li', 2.4), 150, 0);
+bulb.position.copy(at(LX, LY, LZ)).add(new THREE.Vector3(0, 22 * LS, 2)); scene.add(bulb);
+
+// travel of the carriage toward the typist's left (one full line), in plate px
+const TRAVEL_UNITS = 40;
+function travelPlate() {
+  const a = new THREE.Vector3(0, 20, -7), b = new THREE.Vector3(-TRAVEL_UNITS, 20, -7);
+  tw.updateMatrixWorld(true); a.applyMatrix4(tw.matrixWorld); b.applyMatrix4(tw.matrixWorld);
+  const pa = toPlate(a), pb = toPlate(b); return [pb[0] - pa[0], pb[1] - pa[1]];
+}
+
+// ---------------- arms: coat sleeves + hands, two-bone IK from the painted shoulders ----------------
+const COAT = mat(0x2a3448, 0.5), CUFF = mat(0x1e2433, 0.5), SKIN = mat(0xe2b08c, 0.45);
+function limb(r0, r1) {                              // a sleeve segment: unit-length cylinder (scaled by aim) + a joint ball
+  const g = new THREE.Group(), m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, 1, 12), COAT); m.position.y = 0.5; g.add(m);
+  g.userData.len = 1; g.userData.ball = new THREE.Mesh(new THREE.SphereGeometry(r0, 12, 8), COAT); return g;
+}
+function aim(obj, from, to) {                         // put a +y-pointing limb from `from` to `to`
+  obj.position.copy(from);
+  const d = to.clone().sub(from), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize());
+  obj.quaternion.copy(q); obj.scale.set(1, d.length() / obj.userData.len, 1);
+  if (obj.userData.ball) obj.userData.ball.position.copy(from);
+}
+function ik(S, W, l1, l2, pole) {                     // elbow position
+  const d = W.clone().sub(S), L = Math.min(d.length(), l1 + l2 - 0.01), n = d.clone().normalize();
+  const a = (l1 * l1 - l2 * l2 + L * L) / (2 * L), h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+  const pl = pole.clone().sub(S); pl.sub(n.clone().multiplyScalar(pl.dot(n))).normalize();
+  return S.clone().add(n.multiplyScalar(a)).add(pl.multiplyScalar(h));
+}
+const arms = new THREE.Group(); scene.add(arms);
+function mkArm() {
+  const up = limb(5.2, 4.6), lo = limb(4.6, 3.6); arms.add(up.userData.ball); arms.add(lo.userData.ball);
+  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(3.7, 3.7, 2.2, 12), CUFF);
+  const hand = new THREE.Group();
+  // v2: a bigger hand with four fingers curled down onto the keys and a thumb, so it reads at wallpaper size
+  const palm = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), SKIN); palm.scale.set(3.6, 1.7, 4.0); hand.add(palm);
+  for (let i = 0; i < 4; i++) {
+    const f = new THREE.Mesh(new THREE.CapsuleGeometry(0.72, 2.6, 4, 8), SKIN);
+    f.position.set(-2.5 + i * 1.65, -1.5, 3.9 - Math.abs(i - 1.5) * 0.35); f.rotation.x = 1.05; hand.add(f);
+  }
+  const th = new THREE.Mesh(new THREE.CapsuleGeometry(0.8, 2.2, 4, 8), SKIN); th.position.set(3.4, -0.6, 1.6); th.rotation.set(1.0, 0, -0.7); hand.add(th);
+  arms.add(up); arms.add(lo); arms.add(cuff); arms.add(hand);
+  return { up, lo, cuff, hand };
+}
+const AR = mkArm(), AL = mkArm();
+const SHR = at(num('srx', 1004) + DX, num('sry', 636), num('srz', 8)), SHL = at(962 + DX, 624, 2);   // painted shoulders, moved with him (right is nearer us)
+const L1 = num('l1', 40), L2 = num('l2', 38);
+function key(r, i) { const k = keys[r * 10 - (r > 2 ? r - 2 : 0) + i] || keys[0]; const v = new THREE.Vector3(); k.getWorldPosition(v); return v; }
+function placeArm(A, S, W, pole, handYaw) {
+  const E = ik(S, W, L1, L2, pole);
+  aim(A.up, S, E); aim(A.lo, E, W);
+  const d = W.clone().sub(E).normalize();
+  A.cuff.position.copy(W.clone().sub(d.clone().multiplyScalar(2))); A.cuff.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d);
+  A.hand.position.copy(W.clone().add(d.clone().multiplyScalar(3)).add(new THREE.Vector3(0, -1.2, 0)));
+  A.hand.rotation.set(0.25, YAW + (handYaw || 0), 0);
+}
+// a hand hovering over key (row, i), lifted by `lift`
+function over(r, i, lift) {
+  tw.updateMatrixWorld(true);
+  const v = key(r, i); return v.add(new THREE.Vector3(0, 3.2 + lift, 0));
+}
+function leverPos(c) {                                 // the return lever knob at carriage position c (0..1)
+  carriage.position.set(-TRAVEL_UNITS * c, 0, 0); paper.position.x = carriage.position.x;
+  tw.updateMatrixWorld(true); const v = new THREE.Vector3(-1, 5, 10.5); lever.localToWorld(v); return v;
+}
+
+// a hand resting on the front frame of the machine in front of key (row, i)
+function rest(r, i) { tw.updateMatrixWorld(true); const v = key(r, i); const f = new THREE.Vector3(0, 0, 4.5).applyQuaternion(tw.quaternion).multiplyScalar(TS); return v.add(f).add(new THREE.Vector3(0, 1.5, 0)); }
+// poses
+const POLE_R = () => at(num('srx', 1004) + DX + num('px', 6), 720, num('srz', 8) + num('pz', 50)), POLE_L = () => at(962 + DX, 720, 50);
+function pose(name) {
+  let strikeK = -1, carriageC = 0, show = { base: false, carriage: false, paper: false, arms: false, lamp: false };
+  for (const k of keys) k.position.y = k.userData.y0 ?? (k.userData.y0 = k.position.y);
+  strike.visible = false;
+  let m;
+  if ((m = /^base(\d)$/.exec(name))) {
+    show.base = true; const s = +m[1];
+    if (s > 0) {
+      const pick = [[1, 3], [2, 5], [0, 6], [1, 7], [3, 2], [2, 1]][s - 1];
+      const k = keys[pick[0] * 10 + pick[1] - (pick[0] > 2 ? pick[0] - 2 : 0)];
+      k.position.y = k.userData.y0 - 1.6;                  // key down, its bar up at the platen
+      const a = -0.9 + (s - 1) * 0.36; strike.visible = true;
+      aim(strike, new THREE.Vector3(Math.sin(a) * 8, 13.6, 1 + Math.cos(a) * 5), PRINT);
+    }
+  } else if (name === 'carriage') show.carriage = true;
+  else if (name === 'lamp') show.lamp = true;
+  else if ((m = /^paper(\d)$/.exec(name))) { show.paper = true; setPaper(PAPER_H(+m[1])); }
+  else {
+    show.arms = true; carriageC = 0;
+    const R = (r, i, lift) => over(r, i, lift);
+    if ((m = /^type(\d)$/.exec(name))) {
+      const f = +m[1];
+      // right hand works the right half of the keyboard, left hand the left half; alternate strikes
+      const rk = [[1, 7, 0], [1, 7, 2.5], [2, 6, 2.5], [2, 6, 0.2], [0, 8, 2.2], [0, 8, 0], [1, 6, 2.6], [1, 6, 2]][f];
+      const lk = [[1, 2, 2.4], [1, 2, 0.3], [2, 3, 0], [2, 3, 2.4], [1, 1, 2.6], [1, 1, 2.2], [0, 3, 0], [0, 3, 2.5]][f];
+      placeArm(AR, SHR, R(rk[0], rk[1], rk[2]), POLE_R(), 0.1);
+      placeArm(AL, SHL, R(lk[0], lk[1], lk[2]), POLE_L(), -0.1);
+    } else if (name === 'idle') {
+      placeArm(AR, SHR, R(0, 7, 5), POLE_R(), 0.1); placeArm(AL, SHL, R(0, 2, 5), POLE_L(), -0.1);
+      // resting on the front of the machine
+      placeArm(AR, SHR, rest(0, 7), POLE_R(), 0.2); placeArm(AL, SHL, rest(0, 2), POLE_L(), 0);
+    } else if (name === 'reach') {
+      const r0 = rest(0, 7), l0 = rest(0, 2);
+      placeArm(AR, SHR, r0.lerp(R(1, 7, 2), 0.5), POLE_R(), 0.15); placeArm(AL, SHL, l0.lerp(R(1, 2, 2.4), 0.5), POLE_L(), -0.05);
+    } else if ((m = /^cr(\d)$/.exec(name))) {
+      // carriage return with the left hand: reach up to the lever (at the end of the line), push it home, back to the keys
+      const f = +m[1];
+      const plan = [[1, 0.0], [1, 0.6], [1, 1], [0.8, 1], [0.55, 1], [0.3, 1], [0.08, 1], [0, 0.4]][f];
+      const c = plan[0], k = plan[1];
+      const L = leverPos(c).add(new THREE.Vector3(1.5, 0, 2.5));
+      const home = over(1, 2, 2);
+      placeArm(AL, SHL, home.clone().lerp(L, k), POLE_L(), 0);
+      placeArm(AR, SHR, over(1, 7, 3 + k * 1.5), POLE_R(), 0.1);
+      carriageC = c;
+    }
+  }
+  base.visible = show.base; carriage.visible = show.carriage; paper.visible = show.paper; arms.visible = show.arms; lamp.visible = show.lamp;
+  carriage.position.set(0, 0, 0); paper.position.set(0, 0, 0);
+  return carriageC;
+}
+
+const CELLS = ['base0', 'base1', 'base2', 'base3', 'base4', 'base5', 'base6', 'carriage', 'paper0', 'paper1', 'paper2', 'paper3', 'paper4', 'paper5', 'paper6', 'paper7', 'idle', 'reach',
+  'type0', 'type1', 'type2', 'type3', 'type4', 'type5', 'type6', 'type7', 'cr0', 'cr1', 'cr2', 'cr3', 'cr4', 'cr5', 'cr6', 'cr7', 'lamp'];
+window.bake = () => {
+  const out = {}, crc = {};
+  const cv = document.createElement('canvas'); cv.width = REG.w * PPU; cv.height = REG.h * PPU; const g = cv.getContext('2d');
+  for (const nm of CELLS) {
+    crc[nm] = pose(nm);
+    renderer.render(scene, camera);
+    g.clearRect(0, 0, cv.width, cv.height);
+    g.filter = 'saturate(.88) contrast(.98)';                  // v2: no blur (hands read clearer)
+    g.drawImage(renderer.domElement, 0, 0); g.filter = 'none';
+    out[nm] = cv.toDataURL('image/png');
+  }
+  pose('base0');
+  const sh = toPlate(SHR);
+  return { png: out, meta: { ppu: PPU, reg: [REG.x, REG.y, REG.w, REG.h], travel: travelPlate(), cr_carriage: crc, dx: DX,
+    shoulder_r: sh, cells: CELLS, lamp: { bulb: toPlate(bulb.position), base: [LX, LY] } } };
+};
+window.ready = true;
+</script></body></html>

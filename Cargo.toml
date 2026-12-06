@@ -1,0 +1,28 @@
+[package]
+name = "n4-office"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "New4 Fabric · Open All Night — the living office wallpaper, native (GPUI, Wayland layer-shell)"
+
+[dependencies]
+gpui = { git = "https://github.com/zed-industries/zed", rev = "8057df9a20f588a7226b95223c35e07a734ac02d", default-features = false, features = ["wayland"] }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "8057df9a20f588a7226b95223c35e07a734ac02d", default-features = false, features = ["wayland"] }
+serde_json = "1.0.120"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+flate2 = "1.1"                     # vnc.rs: ZRLE zlib stream
+async-channel = "2.5"              # vnc.rs: client thread -> UI wake-ups
+# phase 2 terminal panes (src/term.rs): VT parser + grid + PTY event loop
+alacritty_terminal = "0.26"
+futures = "0.3"
+# typist (src/activity.rs): HID activity = the compositor's ext-idle-notify-v1 (same crates gpui already links)
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+# Kasım between msi and monster (src/kasim_link.rs): HMAC-SHA256 on the tailnet datagrams (versions already in the lock)
+hmac = "0.12"
+sha2 = "0.10"
+
+[profile.release]
+lto = "thin"
+opt-level = 3

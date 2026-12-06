@@ -1,0 +1,266 @@
+<!doctype html>
+<!-- Sprite bake for n4-office: the typist's PETTING ARM for the office cat on the radio (Neo's copy of tools/bake_kasim_arm.html, byte-for-byte the same bake; kept separate so the two cats' bakes never touch each other).
+     Scene, camera, lights, toon ramp, limb + IK code are copied from tools/bake_typist.html (v2); the behind layer (his
+     arms at the machine) is baked exactly like his typing arms.
+     v3 - a real pet, not an arm looped over his head. He stands with his back to us and the radio is on the counter in
+     front of him, to his left, so the arm goes AWAY from us: forward and left from the shoulder, low, almost level on
+     the plate, the elbow sagging a little below the shoulder and never above it, the forearm foreshortened, the hand
+     flat on Kasim's crown and then down his nape to the shoulders. Painted, not toon-ramped: a tapered overcoat sleeve
+     on a rounded curve with folds at the elbow, three coat tones taken from assets/typist/man.png, a turned cuff with
+     a sliver of shirt, and a hand 1.3x his typing hands (the same hands, a little larger so the stroke reads).
+     Nothing of the typist's own assets is touched; these cells live in assets/kasim.
+     Two layers:
+       behind (plate rect REG_T = the typist's own arm cell rect; draw where his arm cell goes, i.e. before his body):
+         rest_r   his right arm alone, resting on the machine exactly like the 'idle' arm cell
+         wd0 wd1  right arm resting, the left hand leaving the keys and going back behind him
+       front  (plate rect REG_P; draw after his body, before the mullion):
+         reach0..3   left arm from hanging at his side: the forearm swings up beside him and the hand goes across to the cat's head
+         pet0..11    the stroke: palm on the head, down the nape to the shoulders, lift, return (same 12 frames / 8 fps as Kasım's 'pet')
+     window.bake(hand) : hand = [[plate x, plate y, on], ...] for pet0..11 (from the cat bake). -->
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:transparent}</style></head><body>
+<script type="module">
+import * as THREE from '/n4-termwall/vendor/three.module.js';
+
+const PPU = 2, DX = -28;
+const REG_T = { x: 922, y: 584, w: 222, h: 124 };   // bake_typist.html REG
+const REG_P = { x: 800, y: 566, w: 150, h: 150 };
+const TX = 1044, TY = 687, PITCH = 0.16, YAW = -0.92, TS = 1.28;
+
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.setClearColor(0x000000, 0);
+renderer.setPixelRatio(1);
+const scene = new THREE.Scene();
+const sp = Math.sin(PITCH), cp = Math.cos(PITCH);
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 4000);
+camera.position.set(0, 2000 * sp, 2000 * cp); camera.rotation.x = -PITCH;
+function setReg(R) {
+  renderer.setSize(R.w * PPU, R.h * PPU, false);
+  camera.left = R.x - TX; camera.right = R.x + R.w - TX; camera.top = TY - R.y; camera.bottom = TY - R.y - R.h; camera.updateProjectionMatrix();
+}
+const at = (px, py, z) => new THREE.Vector3(px - TX, (TY - py + z * sp) / cp, z);
+const toPlate = (v) => [TX + v.x, TY - (v.y * cp - v.z * sp)];
+
+// ---- lights and toon ramp: bake_typist.html ----
+scene.add(new THREE.HemisphereLight(0x8fa6b8, 0x2a2118, 1.1));
+const shop = new THREE.DirectionalLight(0xffe3a8, 2.2); shop.position.set(200, 300, -600); scene.add(shop);
+const night = new THREE.DirectionalLight(0x9fb4d0, 0.9); night.position.set(-300, 500, 800); scene.add(night);
+const ceil = new THREE.DirectionalLight(0xfff0c8, 1.2); ceil.position.set(60, 900, 120); scene.add(ceil);
+const ramp = new THREE.DataTexture(new Uint8Array([70, 70, 70, 255, 150, 150, 150, 255, 235, 235, 235, 255]), 3, 1);
+ramp.minFilter = ramp.magFilter = THREE.NearestFilter; ramp.needsUpdate = true;
+const WARM = new THREE.Color(0.86, 0.74, 0.6);
+const mat = (c, warm = 1) => new THREE.MeshToonMaterial({ color: new THREE.Color(c).lerp(new THREE.Color(c).multiply(WARM), warm), gradientMap: ramp });
+const LX = 1106, LY = 689, LZ = -10;
+const bulb = new THREE.PointLight(0xffd79a, 2.4, 150, 0);
+bulb.position.copy(at(LX, LY, LZ)).add(new THREE.Vector3(0, 22, 2)); scene.add(bulb);
+
+// ---- the typewriter's key positions only (for the hands resting on it) ----
+const tw = new THREE.Group(); scene.add(tw); const base = new THREE.Group(); tw.add(base);
+const keys = [];
+const ROWS_Z = [13.5, 10.8, 8.1, 5.4], ROWS_Y = [5.6, 7.1, 8.6, 10.1], NK = [10, 10, 9, 9];
+for (let r = 0; r < 4; r++) for (let i = 0; i < NK[r]; i++) {
+  const k = new THREE.Group(); k.position.set((i - (NK[r] - 1) / 2) * 4.2 + r * 0.8, ROWS_Y[r], ROWS_Z[r]); base.add(k); keys.push(k);
+}
+tw.position.copy(at(TX, TY, 0)); tw.rotation.y = YAW; tw.scale.setScalar(TS);
+
+// ---- arms: bake_typist.html ----
+const COAT = mat(0x2a3448, 0.5), CUFF = mat(0x1e2433, 0.5), SKIN = mat(0xe2b08c, 0.45);
+function limb(r0, r1) {
+  const g = new THREE.Group(), m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, 1, 12), COAT); m.position.y = 0.5; g.add(m);
+  g.userData.len = 1; g.userData.ball = new THREE.Mesh(new THREE.SphereGeometry(r0, 12, 8), COAT); return g;
+}
+function aim(obj, from, to) {
+  obj.position.copy(from);
+  const d = to.clone().sub(from), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize());
+  obj.quaternion.copy(q); obj.scale.set(1, d.length() / obj.userData.len, 1);
+  if (obj.userData.ball) obj.userData.ball.position.copy(from);
+}
+function ik(S, W, l1, l2, pole) {
+  const d = W.clone().sub(S), L = Math.min(d.length(), l1 + l2 - 0.01), n = d.clone().normalize();
+  const a = (l1 * l1 - l2 * l2 + L * L) / (2 * L), h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+  const pl = pole.clone().sub(S); pl.sub(n.clone().multiplyScalar(pl.dot(n))).normalize();
+  return S.clone().add(n.multiplyScalar(a)).add(pl.multiplyScalar(h));
+}
+function mkArm(flat) {
+  const g = new THREE.Group(); scene.add(g);
+  // the petting arm is seen whole against the wall: the coat sleeve at its painted bulk (his typing arms are mostly hidden)
+  const up = flat ? limb(6.9, 5.9) : limb(5.2, 4.6), lo = flat ? limb(5.9, 4.5) : limb(4.6, 3.6); g.add(up.userData.ball); g.add(lo.userData.ball);
+  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(flat ? 4.7 : 3.7, flat ? 4.7 : 3.7, 2.2, 12), CUFF);
+  const hand = new THREE.Group();
+  const palm = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), SKIN); palm.scale.set(3.6, flat ? 1.15 : 1.7, 4.0); hand.add(palm);
+  for (let i = 0; i < 4; i++) {
+    const f = new THREE.Mesh(new THREE.CapsuleGeometry(0.72, flat ? 3.0 : 2.6, 4, 8), SKIN);
+    if (flat) { f.position.set(-2.5 + i * 1.65, -0.75, 4.6 - Math.abs(i - 1.5) * 0.35); f.rotation.x = 1.57 - 0.42; }   // an open hand, fingers laid along the fur
+    else { f.position.set(-2.5 + i * 1.65, -1.5, 3.9 - Math.abs(i - 1.5) * 0.35); f.rotation.x = 1.05; }
+    hand.add(f);
+  }
+  const th = new THREE.Mesh(new THREE.CapsuleGeometry(0.8, 2.2, 4, 8), SKIN);
+  if (flat) { th.position.set(-3.6, -0.5, 1.8); th.rotation.set(1.2, 0, 0.7); } else { th.position.set(3.4, -0.6, 1.6); th.rotation.set(1.0, 0, -0.7); }
+  hand.add(th);
+  if (flat) hand.scale.setScalar(2.5);                 // a real hand on a real cat (1 Sep 2024 photo): it covers his head
+  g.add(up); g.add(lo); g.add(cuff); g.add(hand);
+  return { g, up, lo, cuff, hand };
+}
+const AR = mkArm(false), AL = mkArm(false);
+const SHR = at(1004 + DX, 636, 8), SHL = at(962 + DX, 624, 2);
+const L1 = 40, L2 = 38;
+function key(r, i) { const k = keys[r * 10 - (r > 2 ? r - 2 : 0) + i] || keys[0]; const v = new THREE.Vector3(); k.getWorldPosition(v); return v; }
+function placeArm(A, S, W, pole, handYaw) {
+  const E = ik(S, W, L1, L2, pole);
+  aim(A.up, S, E); aim(A.lo, E, W);
+  const d = W.clone().sub(E).normalize();
+  A.cuff.position.copy(W.clone().sub(d.clone().multiplyScalar(2))); A.cuff.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d);
+  A.hand.position.copy(W.clone().add(d.clone().multiplyScalar(3)).add(new THREE.Vector3(0, -1.2, 0)));
+  A.hand.rotation.set(0.25, YAW + (handYaw || 0), 0);
+}
+function rest(r, i) { tw.updateMatrixWorld(true); const v = key(r, i); const f = new THREE.Vector3(0, 0, 4.5).applyQuaternion(tw.quaternion).multiplyScalar(TS); return v.add(f).add(new THREE.Vector3(0, 1.5, 0)); }
+const POLE_R = () => at(1004 + DX + 6, 720, 8 + 50), POLE_L = () => at(962 + DX, 720, 50);
+
+// ---- the petting arm (front layer) ----
+// painted material: three tones (sRGB, written as they are), a soft wobbly terminator, a little grain
+const rgb = (r, g, b) => new THREE.Vector3(r / 255, g / 255, b / 255);
+function paint(sh, md, lt, rim = [0, 0, 0], grain = 0.05) {
+  return new THREE.ShaderMaterial({
+    uniforms: { cS: { value: rgb(...sh) }, cM: { value: rgb(...md) }, cL: { value: rgb(...lt) }, cR: { value: rgb(...rim) }, uGrain: { value: grain } },
+    vertexShader: `varying vec3 vN; varying vec3 vP;
+      void main() { vN = normalize(transpose(inverse(mat3(modelMatrix))) * normal); vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `varying vec3 vN; varying vec3 vP; uniform vec3 cS, cM, cL, cR; uniform float uGrain;
+      float hash(vec3 p) { p = fract(p * 0.3183099 + .1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+      float noise(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+                   mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z); }
+      void main() {
+        vec3 n = normalize(vN);
+        float d = dot(n, normalize(vec3(0.20, 0.88, 0.42))) + (noise(vP * 0.42) - 0.5) * 0.26;      // the ceiling strips
+        vec3 c = mix(cS, cM, smoothstep(-0.16, 0.08, d)); c = mix(c, cL, smoothstep(0.50, 0.72, d));
+        float rim = pow(1.0 - clamp(n.z, 0.0, 1.0), 3.0) * smoothstep(-0.1, 0.6, dot(n, normalize(vec3(0.55, 0.40, -0.70))));   // the shop behind him
+        c += cR * rim;
+        c *= 1.0 + uGrain * 2.0 * (noise(vP * 1.7 + 7.0) - 0.5);
+        gl_FragColor = vec4(c, 1.0);
+      }`,
+  });
+}
+// coat tones: man.png's coat is (29,35,39) .. (33,39,44) .. (36,42,47); the sleeve keeps that as its middle tone
+const P_COAT = paint([19, 23, 29], [33, 39, 45], [46, 54, 62], [20, 15, 8], 0.06), P_CUFF = paint([15, 18, 23], [26, 31, 37], [41, 48, 56], [14, 10, 5], 0.05);
+const P_SHIRT = paint([112, 108, 94], [176, 170, 148], [214, 206, 180], [0, 0, 0], 0.03), P_SKIN = paint([118, 76, 54], [180, 126, 90], [214, 160, 114], [22, 13, 6], 0.035);
+const SHP = at(921, 622, 9);
+const HANG = [914, 690];                               // the hand hanging at his side
+const PL1 = 38, PL2 = 35, RS = [9.2, 6.9, 4.7];         // upper arm, forearm; sleeve radius at the shoulder, the elbow, the wrist
+const HK = 1.3 * 3.6 / 7.4;                            // the hand below is modelled large; this brings it to 1.3x his typing hand (palm 3.6 wide)
+const pet = new THREE.Group(); scene.add(pet);
+const sleeveMesh = new THREE.Mesh(new THREE.BufferGeometry(), P_COAT); pet.add(sleeveMesh);
+const cap = new THREE.Mesh(new THREE.SphereGeometry(RS[0], 20, 14), P_COAT); pet.add(cap);
+const cuff = new THREE.Mesh(new THREE.CylinderGeometry(RS[2] + 0.65, RS[2] + 0.50, 3.6, 20), P_CUFF); pet.add(cuff);
+const shirt = new THREE.Mesh(new THREE.CylinderGeometry(RS[2] - 0.35, RS[2] - 0.25, 2.6, 20), P_SHIRT); pet.add(shirt);
+const hand = new THREE.Group(); pet.add(hand);
+{ // a left hand, palm down: +z = fingers, +y = the back of the hand, +x = the little-finger side (toward us)
+  const palm = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), P_SKIN); palm.scale.set(7.4, 3.3, 8.6); hand.add(palm);
+  const wr = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), P_SKIN); wr.scale.set(4.9, 3.3, 5.0); wr.position.set(0, 0.5, -6.4); hand.add(wr);
+  for (let i = 0; i < 4; i++) {
+    const L = [8.4, 9.6, 10.2, 9.0][i];                 // little .. index (we look at the little-finger side)
+    const g = new THREE.Group(); g.position.set(5.3 - i * 3.5, -0.3, 6.6 - Math.abs(i - 1.6) * 0.9); g.rotation.x = 0.30; g.rotation.y = (1.5 - i) * 0.07;
+    const a = new THREE.Mesh(new THREE.CapsuleGeometry(1.75, L * 0.5, 5, 10), P_SKIN); a.rotation.x = Math.PI / 2; a.position.z = L * 0.25 + 1; g.add(a);
+    const k = new THREE.Group(); k.position.z = L * 0.5 + 1.6; k.rotation.x = 0.42; g.add(k);     // the fingers curl down over him
+    const bq = new THREE.Mesh(new THREE.CapsuleGeometry(1.55, L * 0.42, 5, 10), P_SKIN); bq.rotation.x = Math.PI / 2; bq.position.z = L * 0.21 + 0.6; k.add(bq);
+    hand.add(g);
+  }
+  const th = new THREE.Mesh(new THREE.CapsuleGeometry(1.9, 6.0, 5, 10), P_SKIN); th.position.set(-7.2, -1.2, 1.5); th.rotation.set(1.25, 0, 0.75); hand.add(th);
+  hand.scale.setScalar(HK);
+}
+// the sleeve: a tube on a rounded curve S -> E -> W; `inw` = the inside of the bend. Folds are real geometry (the radius
+// ripples where the cloth bunches: inside the elbow and under the shoulder), so the three tones break on them.
+function buildSleeve(S, E, W, inw) {
+  const mid = S.clone().add(W).multiplyScalar(0.5), Ec = E.clone().lerp(mid, 0.20);
+  const curve = new THREE.CatmullRomCurve3([S, S.clone().lerp(E, 0.56), Ec, W.clone().lerp(E, 0.56), W], false, 'centripetal');
+  const NS = 72, NR = 24, pos = [], idx = [];
+  const bend = Math.min(1, E.distanceTo(mid) / 22);     // 0 = straight arm, 1 = well bent
+  for (let i = 0; i <= NS; i++) {
+    const u = i / NS, P = curve.getPointAt(u), T = curve.getTangentAt(u);
+    let N = inw.clone().sub(T.clone().multiplyScalar(inw.dot(T))); N = N.lengthSq() < 1e-4 ? new THREE.Vector3(0, 1, 0) : N.normalize();
+    const B = new THREE.Vector3().crossVectors(T, N);
+    const r0 = u < 0.5 ? mix(RS[0], RS[1], Math.pow(u / 0.5, 0.8)) : mix(RS[1], RS[2], (u - 0.5) / 0.5);
+    const ge = Math.exp(-(((u - 0.5) / 0.15) ** 2)), gs = Math.exp(-(((u - 0.10) / 0.09) ** 2));
+    for (let j = 0; j < NR; j++) {
+      const a = j / NR * 2 * Math.PI, ca = Math.cos(a), sa = Math.sin(a), inn = 0.5 + 0.5 * ca;     // inn = 1 on the inside of the bend
+      let f = ge * bend * (0.04 + 0.19 * inn * inn) * Math.sin((u - 0.5) * 2 * Math.PI * 7.5 + sa * 1.1);
+      f += gs * (0.03 + 0.08 * inn) * Math.sin(u * 2 * Math.PI * 9 + sa * 1.4 + 1.0);
+      f += 0.014 * Math.sin(u * 31 + a * 2.0) + 0.02 * ge * (1 - inn) + 0.028 * (1 - ge) * Math.sin(u * 2 * Math.PI * 3.2 + a * 1.0 + 0.6);   // long drag folds down the forearm                                // slack cloth; the elbow point
+      const rr = r0 * (1 + f) * (1 - 0.13 * ge * bend * inn);
+      const q = P.clone().add(N.clone().multiplyScalar(ca * rr)).add(B.clone().multiplyScalar(sa * rr)); pos.push(q.x, q.y, q.z);
+    }
+  }
+  for (let i = 0; i < NS; i++) for (let j = 0; j < NR; j++) {
+    const a = i * NR + j, b = i * NR + (j + 1) % NR, c = a + NR, d = b + NR; idx.push(a, b, c, b, d, c);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  sleeveMesh.geometry.dispose(); sleeveMesh.geometry = g;
+}
+// palm at plate (px, py). u = 0: the arm hangs (fingers down) .. 1: the hand lies on the cat, fingers pointing left and
+// away from us; tilt = the hand follows the fur (rad, + = fingers lower). reachL = how far the wrist is from the shoulder
+// in space: the depth of the hand is solved from it, so the arm is always a little bent, the elbow sagging just below
+// the line from the shoulder to the wrist - on the plate a low, nearly level sleeve.
+function placePet(px, py, tilt, u, reachL) {
+  const S = SHP.clone(), e = u * u * (3 - 2 * u);
+  const back = new THREE.Vector3(mix(0.02, 0.90, e), mix(1.0, 0.30 + 0.6 * tilt, e), mix(0.05, 0.40, e)).normalize();   // from the palm back to the wrist
+  const HL = 11.0 * HK;                                 // palm centre -> wrist
+  let z = 9, W0, W;
+  const solve = (zz) => { W0 = at(px, py - mix(0, 1.9, e), zz); W = W0.clone().add(back.clone().multiplyScalar(HL)); return W.distanceTo(S); };
+  if (reachL) { let lo = -90, hi = 9;                    // further from us = longer reach
+    if (solve(hi) >= reachL) z = hi; else { for (let k = 0; k < 28; k++) { z = (lo + hi) / 2; if (solve(z) > reachL) lo = z; else hi = z; } } }
+  const reach = solve(z), d = W.clone().sub(S);
+  const pole = S.clone().add(new THREE.Vector3(-0.12, mix(-1.0, -0.72, e), mix(0.9, 0.70, e)).multiplyScalar(100));    // the elbow: down, and back toward us while the hand is still low
+  const L = Math.min(reach, PL1 + PL2 - 0.5), n = d.clone().normalize();
+  const a = (PL1 * PL1 - PL2 * PL2 + L * L) / (2 * L), h = Math.sqrt(Math.max(0, PL1 * PL1 - a * a));
+  const pl = pole.clone().sub(S); pl.sub(n.clone().multiplyScalar(pl.dot(n))).normalize();
+  const E = S.clone().add(n.clone().multiplyScalar(a)).add(pl.clone().multiplyScalar(h));
+  buildSleeve(S, E, W, pl.clone().multiplyScalar(-1));
+  cap.position.copy(S);
+  const fd = W.clone().sub(E).normalize(), qd = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), fd);
+  cuff.position.copy(W.clone().sub(fd.clone().multiplyScalar(1.4))); cuff.quaternion.copy(qd);
+  shirt.position.copy(W.clone().add(fd.clone().multiplyScalar(1.3))); shirt.quaternion.copy(qd);
+  hand.position.copy(W0);
+  // fingers (+z of the hand) point away from the wrist; the back of the hand faces up and a third toward us
+  const fz = back.clone().multiplyScalar(-1), up = new THREE.Vector3(mix(-0.5, 0, e), mix(0.2, 0.84, e), mix(0.85, 0.54, e)), fx = new THREE.Vector3().crossVectors(up, fz).normalize(), fy = new THREE.Vector3().crossVectors(fz, fx);
+  hand.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(fx, fy, fz));
+  return { reach: +reach.toFixed(1), z: +z.toFixed(1), elbow: toPlate(E).map((x) => +x.toFixed(1)), wrist: toPlate(W).map((x) => +x.toFixed(1)) };
+}
+const AP = { g: pet };
+const ease = (k) => k * k * (3 - 2 * k), mix = (a, b, k) => a + (b - a) * k;
+
+function shot(R, filter = 'saturate(.88) contrast(.98)') {     // the filter of bake_typist.html; the painted arm takes none
+  setReg(R); renderer.render(scene, camera);
+  const cv = document.createElement('canvas'); cv.width = R.w * PPU; cv.height = R.h * PPU; const g = cv.getContext('2d');
+  g.filter = filter; g.drawImage(renderer.domElement, 0, 0);
+  return cv.toDataURL('image/png');
+}
+window.bake = (hand) => {
+  const out = {}, info = { reach: {}, pet: {} };
+  // ---- behind layer
+  AP.g.visible = false; AR.g.visible = true;
+  placeArm(AR, SHR, rest(0, 7), POLE_R(), 0.2);
+  AL.g.visible = false; out.rest_r = shot(REG_T);
+  AL.g.visible = true;
+  const l0 = rest(0, 2), hide = at(962 + DX + 22, 668, 6);
+  [0.45, 0.9].forEach((k, i) => { const w = l0.clone().lerp(hide, k); w.y += 5 * Math.sin(Math.PI * k); placeArm(AL, SHL, w, POLE_L(), 0); out['wd' + i] = shot(REG_T); });
+  // ---- front layer
+  AR.g.visible = false; AL.g.visible = false; AP.g.visible = true;
+  const h0 = hand[0], hx0 = Math.max(...hand.map((h) => h[0])), hx1 = Math.min(...hand.map((h) => h[0]));
+  const REACH = (x) => mix(66.0, 71.0, (hx0 - x) / Math.max(hx0 - hx1, 1));       // nearly straight by the time he is at the shoulders
+  // reach: the forearm swings up beside him (the hand stays right of the cat's face), then across onto the crown
+  const P0 = HANG, P1 = [h0[0] + 27, h0[1] + 20], P2 = [h0[0], h0[1] - 2.0];
+  [0.0, 0.36, 0.72, 0.94].forEach((k, i) => {
+    const e = ease(k), px = (1 - e) * (1 - e) * P0[0] + 2 * e * (1 - e) * P1[0] + e * e * P2[0], py = (1 - e) * (1 - e) * P0[1] + 2 * e * (1 - e) * P1[1] + e * e * P2[1];
+    info.reach['reach' + i] = [+px.toFixed(1), +py.toFixed(1), placePet(px, py, 0.05, Math.min(1, e * 1.25), i ? mix(56, REACH(h0[0]), e) : 0)];
+    out['reach' + i] = shot(REG_P, 'none');
+  });
+  hand.forEach((h, i) => {
+    const nx = hand[(i + 1) % hand.length], pv = hand[(i + hand.length - 1) % hand.length];
+    const tilt = h[2] ? Math.max(-0.35, Math.min(0.35, Math.atan2((nx[1] - pv[1]), -(nx[0] - pv[0])))) : 0.08;   // the fur's slope where the palm is
+    info.pet['pet' + i] = [h[0], h[1], placePet(h[0], h[1], tilt, 1, REACH(h[0]))];
+    out['pet' + i] = shot(REG_P, 'none');
+  });
+  return { png: out, meta: { ppu: PPU, reg_behind: [REG_T.x, REG_T.y, REG_T.w, REG_T.h], reg_front: [REG_P.x, REG_P.y, REG_P.w, REG_P.h],
+    shoulder: toPlate(SHP).map((x) => +x.toFixed(1)), hang: HANG, info } };
+};
+window.ready = true;
+</script></body></html>

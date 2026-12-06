@@ -1,0 +1,221 @@
+<!doctype html>
+<!-- Sprite bake for n4-office: the mail owl and its envelope (owner 2026-12-01: "owl mektup olarak zarf getirsin,
+     ağzından bırakınca açılsın"). Same toon ramp, lights and canvas filter as the dwarf bake (bake_dwarfs.html) so it
+     sits in the same painting. Served from ~/Projects by tools/bake_owl.mjs; three.js comes from n4-termwall/vendor.
+     ?sheet=1 renders a preview sheet with labels instead of the atlas. -->
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:transparent}</style></head><body>
+<script type="module">
+import * as THREE from '/n4-termwall/vendor/three.module.js';
+
+const PPU = 3;                        // atlas px per painting unit (runtime ~1.49 on 1080p; small sprite, keep it crisp)
+const CW = 96, CH = 84;               // owl cell, painting units
+const AX = 48, AY = 44;               // anchor = the owl's body centre, from the cell's top-left
+const EW = 40, EH = 52;               // envelope cell
+const EAX = 20, EAY = 46;             // envelope anchor = bottom centre of the envelope
+
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.setClearColor(0x000000, 0);
+renderer.setPixelRatio(1);
+const scene = new THREE.Scene();
+
+// ---- the dwarf bake's lights and toon ramp ----
+scene.add(new THREE.HemisphereLight(0x8fa6b8, 0x2a2118, 1.1));
+const shop = new THREE.DirectionalLight(0xffe3a8, 2.2); shop.position.set(200, 300, -600); scene.add(shop);
+const night = new THREE.DirectionalLight(0x9fb4d0, 0.9); night.position.set(-300, 500, 800); scene.add(night);
+const key = new THREE.DirectionalLight(0xffe6c0, 0.8); key.position.set(250, 400, 500); scene.add(key);
+const ramp = new THREE.DataTexture(new Uint8Array([70, 70, 70, 255, 150, 150, 150, 255, 235, 235, 235, 255]), 3, 1);
+ramp.minFilter = ramp.magFilter = THREE.NearestFilter; ramp.needsUpdate = true;
+const mat = (c, e) => new THREE.MeshToonMaterial({ color: c, gradientMap: ramp, emissive: e || 0x000000, side: THREE.DoubleSide });
+const NLIGHTS = scene.children.length;
+
+// ---------------- the owl (tawny owl; model units = painting units; +z = its face, +y = up, +x = its left) ----------------
+const TAWNY = 0x8a5a32, DARK = 0x5a3820, BELLY = 0xc29a6a, DISC = 0xc8a678, BEAK = 0x7a6a48, FEET = 0x9a8a62;
+function owl() {
+  const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
+  const add = (geo, m, x, y, z, parent = body) => { const k = new THREE.Mesh(geo, m); k.position.set(x, y, z); parent.add(k); return k; };
+  const ell = (rx, ry, rz, m, x, y, z, parent = body, seg = 18) => { const k = add(new THREE.SphereGeometry(1, seg, seg - 4), m, x, y, z, parent); k.scale.set(rx, ry, rz); return k; };
+  ell(10.5, 14, 9.5, mat(TAWNY), 0, 0, 0);                                 // body
+  ell(7.6, 10.5, 4.2, mat(BELLY), 0, -2.5, 6.4);                           // belly
+  for (const [y, w] of [[2, 5.5], [-2.5, 6.2], [-7, 5.2]]) ell(w, 0.7, 1.2, mat(DARK), 0, y, 10.2);   // streaks on the belly
+  const tail = add(new THREE.ConeGeometry(5, 9, 10), mat(DARK), 0, -14, -5); tail.rotation.x = Math.PI + 0.5; tail.scale.z = 0.45;
+  const feet = [-3.6, 3.6].map((x) => {
+    const f = new THREE.Group(); f.position.set(x, -13, 4); body.add(f);
+    add(new THREE.CylinderGeometry(1.5, 1.2, 4, 8), mat(BELLY), 0, -1.5, 0, f);
+    for (const a of [-0.45, 0, 0.45]) { const t = add(new THREE.CylinderGeometry(0.55, 0.35, 3.6, 6), mat(FEET), Math.sin(a) * 1.4, -3.6, 1.4, f); t.rotation.x = 1.25; t.rotation.z = a; }
+    return f;
+  });
+  const head = new THREE.Group(); head.position.set(0, 16, 1); body.add(head);
+  ell(10.2, 9.2, 9.4, mat(TAWNY), 0, 0, 0, head, 22);
+  ell(8.6, 7.8, 3.2, mat(DISC), 0, -0.6, 6.6, head, 22);                  // facial disc
+  ell(8.9, 8.1, 2.4, mat(DARK), 0, -0.6, 5.6, head, 22);                  // its dark rim
+  ell(2.2, 3.6, 1.4, mat(TAWNY), 0, 2.6, 8.8, head);                       // the brow between the eyes
+  const eyes = [-3.5, 3.5].map((x) => {
+    const e = new THREE.Group(); e.position.set(x, 0.2, 8.4); head.add(e);
+    add(new THREE.SphereGeometry(2.7, 16, 12), new THREE.MeshBasicMaterial({ color: 0x1a0f08 }), 0, 0, 0, e);
+    add(new THREE.SphereGeometry(2.3, 16, 12), new THREE.MeshBasicMaterial({ color: 0xd9962a }), 0, 0, 0.75, e);   // amber, a soft glow
+    add(new THREE.SphereGeometry(1.25, 12, 10), new THREE.MeshBasicMaterial({ color: 0x080503 }), 0, 0, 2.0, e);
+    add(new THREE.SphereGeometry(0.45, 8, 6), new THREE.MeshBasicMaterial({ color: 0xfff2d0 }), 0.6, 0.7, 2.75, e);
+    const lid = ell(2.85, 2.85, 2.85, mat(DISC), 0, 0, 0.35, e); lid.visible = false;                              // blink
+    return { e, lid };
+  });
+  const beak = add(new THREE.ConeGeometry(1.4, 4, 8), mat(BEAK), 0, -2.6, 9.6, head); beak.rotation.x = Math.PI - 0.5;
+  for (const sd of [-1, 1]) { const t = add(new THREE.ConeGeometry(2.2, 5.5, 8), mat(TAWNY), sd * 6.2, 7.5, 1.5, head); t.rotation.z = -sd * 0.42; t.scale.z = 0.6; }
+  // wings: a feathered outline, span along +x (its left) / -x, chord along +z, hinged at the shoulder
+  const wingGeo = (() => {
+    const s = new THREE.Shape();
+    s.moveTo(0, 4.5); s.bezierCurveTo(8, 6.5, 17, 6, 25, 2.5); s.lineTo(28, -0.5);
+    const tips = [[26.5, -3.5], [27, -5.5], [24, -6.5], [24.5, -8.5], [20.5, -9], [20, -11], [15.5, -10.5], [14.5, -12], [9.5, -11], [8, -12], [3.5, -10], [0, -8]];
+    for (const [x, y] of tips) s.lineTo(x, y);
+    s.lineTo(0, 4.5);
+    const g = new THREE.ExtrudeGeometry(s, { depth: 1.4, bevelEnabled: true, bevelThickness: 0.5, bevelSize: 0.6, bevelSegments: 1 });
+    g.translate(0, 0, -0.7); g.rotateX(Math.PI / 2);      // shape y -> +z (chord, forward), thickness -> y
+    return g;
+  })();
+  const barGeo = new THREE.BoxGeometry(9, 0.4, 1.1);
+  const wings = [1, -1].map((sd) => {
+    const piv = new THREE.Group(); piv.position.set(sd * 9.5, 6.5, -1); body.add(piv);
+    const w = new THREE.Mesh(wingGeo, mat(TAWNY)); w.scale.x = sd; piv.add(w);
+    for (let i = 0; i < 4; i++) { const b = new THREE.Mesh(barGeo, mat(DARK)); b.position.set(sd * (11 + i * 4.2), 0.9, -6 - (i % 2)); b.rotation.y = sd * 1.25; b.scale.x = 0.5; piv.add(b); }
+    const cov = new THREE.Mesh(wingGeo, mat(0xa57444)); cov.scale.set(sd * 0.5, 1.3, 0.62); cov.position.set(0, 0.5, 1.6); piv.add(cov);
+    return { piv, sd };
+  });
+  scene.add(root);
+  return { root, body, head, wings, feet, eyes, tail };
+}
+
+// one pose. flap: wing elevation (rad, + up), fold: 0 open .. 1 folded on the body
+function pose(o, p) {
+  const P = { yaw: 0.35, pitch: 0, roll: 0, headYaw: 0, headPitch: 0, wing: 0, sweep: 0, fold: 1, feet: 0.15, blink: false, body: 0 };
+  Object.assign(P, p);
+  o.root.rotation.set(0, 0, 0); o.root.rotation.order = 'YXZ';
+  o.root.rotation.y = P.yaw; o.root.rotation.x = P.pitch; o.root.rotation.z = P.roll;
+  o.head.rotation.order = 'YXZ'; o.head.rotation.y = P.headYaw; o.head.rotation.x = P.headPitch;
+  o.body.position.y = P.body;
+  for (const { piv, sd } of o.wings) {
+    piv.rotation.order = 'ZYX';
+    // folded: span points down along the side, chord backwards; open: span sideways, elevation = flap
+    const open = { z: sd * P.wing, y: -sd * P.sweep, x: 0 };
+    const fold = { z: sd * -1.62, y: -sd * 0.05, x: 0.25 };
+    const k = P.fold;
+    piv.rotation.z = open.z + (fold.z - open.z) * k; piv.rotation.y = open.y + (fold.y - open.y) * k; piv.rotation.x = open.x + (fold.x - open.x) * k;
+    const sc = 1 - 0.18 * k; piv.scale.set(sc, sc, sc);
+  }
+  for (const f of o.feet) f.rotation.x = P.feet;
+  for (const e of o.eyes) e.lid.visible = P.blink;
+}
+
+// ---------------- the envelope (paper, the flap side to us, wax seal on the flap) ----------------
+const PAPER = 0xe8ddc0, PAPER2 = 0xd9cba4, INSIDE = 0xb9a983, SEAL = 0x8e2318;
+function envelope() {
+  const root = new THREE.Group();
+  const W = 26, H = 17;
+  const tri = (pts, m, z) => { const s = new THREE.Shape(); s.moveTo(...pts[0]); for (const p of pts.slice(1)) s.lineTo(...p); s.closePath(); const k = new THREE.Mesh(new THREE.ShapeGeometry(s), m); k.position.z = z; return k; };
+  const back = new THREE.Mesh(new THREE.BoxGeometry(W, H, 0.6), mat(INSIDE)); back.position.set(0, H / 2, -0.4); root.add(back);
+  const backOut = new THREE.Mesh(new THREE.PlaneGeometry(W, H), mat(PAPER)); backOut.rotation.y = Math.PI; backOut.position.set(0, H / 2, -0.75); root.add(backOut);
+  // the pocket: side triangles + bottom triangle (everything but the V under the flap)
+  const pocket = new THREE.Group(); root.add(pocket);
+  pocket.add(tri([[-W / 2, 0], [0, H * 0.46], [-W / 2, H]], mat(PAPER2), 0.15));
+  pocket.add(tri([[W / 2, 0], [W / 2, H], [0, H * 0.46]], mat(PAPER2), 0.15));
+  pocket.add(tri([[-W / 2, 0], [W / 2, 0], [W / 2, 0.6], [0, H * 0.5], [-W / 2, 0.6]], mat(PAPER), 0.3));
+  for (const [a, b] of [[[-W / 2, H], [0, H * 0.46]], [[W / 2, H], [0, H * 0.46]]]) {      // fold creases
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    const l = new THREE.Mesh(new THREE.BoxGeometry(len, 0.35, 0.1), new THREE.MeshBasicMaterial({ color: 0x9a8a68 }));
+    l.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0.35); l.rotation.z = Math.atan2(dy, dx); pocket.add(l);
+  }
+  // the flap: hinged on the top edge
+  const hinge = new THREE.Group(); hinge.position.set(0, H, 0.45); root.add(hinge);
+  const flapF = tri([[-W / 2, 0], [W / 2, 0], [0, -H * 0.62]], mat(PAPER), 0.05); hinge.add(flapF);
+  const flapB = tri([[-W / 2, 0], [0, -H * 0.62], [W / 2, 0]], mat(INSIDE), -0.05); hinge.add(flapB);
+  for (const sx of [-1, 1]) {                                                             // the flap's edges
+    const a = [sx * W / 2, 0], b = [0, -H * 0.62], dx = b[0] - a[0], dy = b[1] - a[1];
+    const l = new THREE.Mesh(new THREE.BoxGeometry(Math.hypot(dx, dy), 0.45, 0.1), new THREE.MeshBasicMaterial({ color: 0x8a7a58 }));
+    l.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0.12); l.rotation.z = Math.atan2(dy, dx); hinge.add(l);
+  }
+  const seal = new THREE.Group(); seal.position.set(0, -H * 0.56, 0.5); hinge.add(seal);
+  const sm = new THREE.Mesh(new THREE.CylinderGeometry(2.9, 3.1, 1.1, 18), mat(SEAL)); sm.rotation.x = Math.PI / 2; seal.add(sm);
+  const sr = new THREE.Mesh(new THREE.TorusGeometry(1.7, 0.32, 6, 18), mat(0x6a160e)); sr.position.z = 0.6; seal.add(sr);
+  scene.add(root);
+  return { root, hinge, pocket, back, backOut, seal };
+}
+function envPose(e, open, part = 'all') {
+  e.hinge.rotation.x = -open * Math.PI;                 // 0 closed (apex down) .. 1 flipped up behind the top edge
+  e.root.rotation.set(-0.22, 0, 0);                     // leaning back a little on the counter
+  const vis = { all: [true, true, true], pocket: [false, true, false] }[part];
+  e.back.visible = e.backOut.visible = vis[0]; e.pocket.visible = vis[1]; e.hinge.visible = vis[2];
+}
+
+// ---------------- cells ----------------
+const FLAP = (k) => {                                    // flight, facing right (+x on screen), 8-frame wingbeat
+  const ph = k / 8 * Math.PI * 2, s = Math.sin(ph);
+  return { yaw: Math.PI / 2 - 0.55, pitch: 0.95, headPitch: -0.85, headYaw: -0.35, wing: 0.15 + 0.95 * s, sweep: 0.15 - 0.25 * Math.cos(ph), fold: 0, feet: 1.2, body: -Math.cos(ph) * 1.2 };
+};
+const OWL_CELLS = [
+  ...[...Array(8).keys()].map((k) => ['fly' + k, FLAP(k)]),
+  ['glide', { yaw: Math.PI / 2 - 0.55, pitch: 0.9, headPitch: -0.8, headYaw: -0.35, wing: 0.12, sweep: 0.1, fold: 0, feet: 1.2 }],
+  ['land0', { yaw: Math.PI / 2 - 0.7, pitch: 0.25, headPitch: -0.2, headYaw: -0.4, wing: 1.15, sweep: -0.35, fold: 0, feet: -0.5 }],
+  ['land1', { yaw: Math.PI / 2 - 0.8, pitch: 0.1, headPitch: -0.05, headYaw: -0.5, wing: 0.55, sweep: -0.1, fold: 0.35, feet: -0.2 }],
+  ['perch', { yaw: 0.35, headYaw: -0.25 }],
+  ['perchL', { yaw: 0.35, headYaw: -1.05 }],
+  ['perchR', { yaw: 0.35, headYaw: 0.75 }],
+  ['blink', { yaw: 0.35, headYaw: -0.25, blink: true }],
+  ['perchDown', { yaw: 0.35, headYaw: -0.15, headPitch: 0.5, pitch: 0.12 }],
+  ['ruffle', { yaw: 0.35, headYaw: -0.25, fold: 0.75, wing: 0.3, body: 0.6 }],
+];
+const ENV_CELLS = [['closed', 0], ['open1', 0.3], ['open2', 0.62], ['open3', 1], ['pocket', 1, 'pocket']];
+
+const P = new URLSearchParams(location.search);
+const camFor = (cw, ch, ax, ay) => { const c = new THREE.OrthographicCamera(-ax, cw - ax, ay, ay - ch, -2000, 2000); c.position.set(0, 0, 1000); return c; };
+const filt = 'saturate(.88) contrast(.96) blur(.25px)';
+function clear() { while (scene.children.length > NLIGHTS) scene.remove(scene.children[scene.children.length - 1]); }
+
+// the screen point (cell px) of the beak tip for each owl cell, so the runtime can hang the envelope there
+function beakPx(o, cam, cw, ch) {
+  o.root.updateMatrixWorld(true);
+  const v = new THREE.Vector3(0, -4.3, 10.6); o.head.localToWorld(v);
+  v.project(cam);
+  return [Math.round((v.x + 1) / 2 * cw * PPU), Math.round((1 - v.y) / 2 * ch * PPU)];
+}
+
+window.bake = () => {
+  const NC = 8;
+  // owl atlas
+  const orows = Math.ceil(OWL_CELLS.length / NC);
+  const oc = document.createElement('canvas'); oc.width = CW * PPU * NC; oc.height = CH * PPU * orows;
+  const og = oc.getContext('2d');
+  clear(); const o = owl(); const cam = camFor(CW, CH, AX, AY);
+  renderer.setSize(CW * PPU, CH * PPU, false);
+  const ocells = {}, beak = {};
+  OWL_CELLS.forEach(([nm, p], i) => {
+    pose(o, p); renderer.render(scene, cam);
+    const x = (i % NC) * CW * PPU, y = Math.floor(i / NC) * CH * PPU;
+    og.filter = filt; og.drawImage(renderer.domElement, x, y); og.filter = 'none';
+    ocells[nm] = [x, y]; beak[nm] = beakPx(o, cam, CW, CH);
+  });
+  // envelope atlas
+  clear(); const e = envelope(); const ecam = camFor(EW, EH, EAX, EAY);
+  renderer.setSize(EW * PPU, EH * PPU, false);
+  const ec = document.createElement('canvas'); ec.width = EW * PPU * ENV_CELLS.length; ec.height = EH * PPU;
+  const eg = ec.getContext('2d');
+  const ecells = {};
+  ENV_CELLS.forEach(([nm, k, part], i) => {
+    envPose(e, k, part); renderer.render(scene, ecam);
+    eg.filter = filt; eg.drawImage(renderer.domElement, i * EW * PPU, 0); eg.filter = 'none';
+    ecells[nm] = [i * EW * PPU, 0];
+  });
+  if (P.get('sheet')) {
+    const sh = document.createElement('canvas'); sh.width = oc.width; sh.height = oc.height + ec.height + 40;
+    const s = sh.getContext('2d'); s.fillStyle = '#2a2a24'; s.fillRect(0, 0, sh.width, sh.height);
+    s.drawImage(oc, 0, 0); s.drawImage(ec, 0, oc.height + 20);
+    s.fillStyle = '#ff0'; s.font = '14px sans-serif';
+    for (const [nm, [x, y]] of Object.entries(ocells)) { s.fillText(nm, x + 4, y + 14); const b = beak[nm]; s.fillRect(x + b[0] - 2, y + b[1] - 2, 4, 4); }
+    return { png: { sheet: sh.toDataURL('image/png') }, meta: {} };
+  }
+  return { png: { owl: oc.toDataURL('image/png'), envelope: ec.toDataURL('image/png') }, meta: {
+    ppu: PPU,
+    owl: { cell: [CW * PPU, CH * PPU], anchor: [AX * PPU, AY * PPU], cells: ocells, beak, feet: Math.round((AY + 17.5) * PPU) },
+    envelope: { cell: [EW * PPU, EH * PPU], anchor: [EAX * PPU, EAY * PPU], cells: ecells, size: [26 * PPU, 17 * PPU] },
+  } };
+};
+window.ready = true;
+</script></body></html>

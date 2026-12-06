@@ -1,0 +1,5 @@
+/target
+# hand-made pre-change backups (history lives in git from 2026-12-03 on)
+*.v[0-9]*-pre*
+*.v[0-9].rs
+*.bak*

@@ -1,0 +1,873 @@
+<!doctype html>
+<!-- Sprite bake for n4-office: NEO, the office cat of the New4 product (Kasım stays the owner's own cat; same rig).
+     v1 (3 Dec 2026, the owner: "kasımdan farklı olarak bir de Neo'yu yapalım ... Neo'yu new4 producttaki office kedisi olarak
+     kullanacağım, kasım bana özel olacak"). Built from tools/bake_kasim.html v6: the SAME skeleton, poses, clips, timing,
+     marks and anchors (the native code reads either cat with one loader), a different LOOK, from two photos of the real
+     Neo (19 May 2025 on a stool from above; 12 Jun 2025 lying, face close):
+       - solid black semi-longhair. Black fur would be a hole in the night room, so the albedo is a warm near-black with a
+         rusty-brown undercoat that shows in streaks, and the shading adds a cool blue-grey SHEEN on the lit side and a
+         rim from the shop window behind (see main(): furMask). Never flat #000.
+       - long fur: every prim carries a fluff amount (texture row 7) and map() pushes the surface out by fbm noise times
+         it - a soft ragged silhouette: chest ruff and neck mane, cheek fluff, britches on the hind thighs, toe tufts, a
+         short clean face. The tail is a thick bushy PLUME (radii ~1.5x Kasım's, fluff 3.6), carried up when he stands.
+       - less chubby than Kasım's "tombiş garfield": belly and barrel trimmed in buildCat(); the fur gives the volume.
+       - eyes pale yellow-green / chartreuse with big pupils, the upper lids low and slanting a little down to the nose:
+         the half-lidded, judging look; black nose leather; long white whiskers + brow whiskers; tufted ears (dark skin,
+         grey furnishings, tufts at the tips); a thin dark collar with a small RED BELL instead of the brass tag.
+     Units = plate px (x right, y up, z toward the viewer); the anchor (0,0,0) is the foot point on the support plane.
+     Served from ~/Projects by tools/bake_neo.mjs; three.js comes from n4-termwall/vendor. -->
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:#667}</style></head><body>
+<script type="module">
+import * as THREE from '/n4-termwall/vendor/three.module.js';
+
+const K = 1.10;                     // overall size: 1 model unit = K plate px (v4: a BIG cat, ~103 px nose to rump; v3 was 0.92)
+const PITCH = 0.16;                 // camera looks down a little (tools/bake_typist.html)
+const MAXP = 96, ROWS = 8;
+
+// ------------------------------------------------------------------ renderer
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: false, preserveDrawingBuffer: true, premultipliedAlpha: true });
+renderer.setClearColor(0x000000, 0); renderer.setPixelRatio(1);
+document.body.appendChild(renderer.domElement);
+const data = new Float32Array(MAXP * ROWS * 4);
+const tex = new THREE.DataTexture(data, MAXP, ROWS, THREE.RGBAFormat, THREE.FloatType);
+tex.minFilter = tex.magFilter = THREE.NearestFilter; tex.needsUpdate = true;
+
+const FRAG = /* glsl */`
+precision highp float; precision highp sampler2D;
+uniform sampler2D uP; uniform int uN; uniform vec4 uView; uniform vec2 uRes; uniform float uPitch; uniform float uGround;
+uniform vec4 uFace;      // eye openness L, R (0 closed .. 1 wide), pupil width, mouth
+uniform vec3 uBound;     // bounding sphere centre (xy) + radius, screen space
+uniform float uK;        // model units -> plate px
+uniform float uStyle;    // 1 = normal, 0 = flat id preview
+uniform float uNight;    // 1 = lit for the room at night (sprites), 0 = daylight (likeness studies)
+uniform float uTan;      // tan(bake pitch): the support plane is cut edge-on to the bake camera on the near side
+out vec4 outc;
+#define TAU 6.2831853
+vec4 P(int i, int r) { return texelFetch(uP, ivec2(i, r), 0); }
+float hash(vec3 p) { p = fract(p * 0.3183099 + .1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float noise(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z); }
+float fbm(vec3 p) { return 0.55 * noise(p) + 0.30 * noise(p * 2.1 + 3.7) + 0.15 * noise(p * 4.3 + 9.1); }
+
+float sdRoundCone(vec3 p, vec3 a, vec3 b, float r1, float r2) {
+  vec3 ba = b - a; float l2 = dot(ba, ba);
+  if (l2 < 1e-3) return length(p - a) - max(r1, r2);
+  float rr = r1 - r2, a2 = max(l2 - rr * rr, 1e-5), il2 = 1.0 / l2;
+  vec3 pa = p - a; float y = dot(pa, ba), z = y - l2;
+  vec3 xv = pa * l2 - ba * y; float x2 = dot(xv, xv), y2 = y * y * l2, z2 = z * z * l2;
+  float k = sign(rr) * rr * rr * x2;
+  if (sign(z) * a2 * z2 > k) return sqrt(x2 + z2) * il2 - r2;
+  if (sign(y) * a2 * y2 < k) return sqrt(x2 + y2) * il2 - r1;
+  return (sqrt(x2 * a2 * il2) + y * rr) * il2 - r1;
+}
+float sdEllipsoid(vec3 q, vec3 r) { float k0 = length(q / r), k1 = length(q / (r * r)); return k0 < 1e-4 ? -min(r.x, min(r.y, r.z)) : k0 * (k0 - 1.0) / k1; }
+float dot2(vec3 v) { return dot(v, v); }
+float udTriangle(vec3 p, vec3 a, vec3 b, vec3 c) {
+  vec3 ba = b - a, pa = p - a, cb = c - b, pb = p - b, ac = a - c, pc = p - c, nor = cross(ba, ac);
+  return sqrt((sign(dot(cross(ba, nor), pa)) + sign(dot(cross(cb, nor), pb)) + sign(dot(cross(ac, nor), pc)) < 2.0)
+    ? min(min(dot2(ba * clamp(dot(ba, pa) / dot2(ba), 0.0, 1.0) - pa), dot2(cb * clamp(dot(cb, pb) / dot2(cb), 0.0, 1.0) - pb)),
+          dot2(ac * clamp(dot(ac, pc) / dot2(ac), 0.0, 1.0) - pc))
+    : dot(nor, pa) * dot(nor, pa) / dot2(nor));
+}
+float prim(int i, vec3 p) {
+  vec4 A = P(i, 0), B = P(i, 1); int ty = int(P(i, 4).w + 0.5);
+  if (ty == 0) return sdRoundCone(p, A.xyz, B.xyz, A.w, B.w);
+  if (ty == 1) { vec3 F = P(i, 2).xyz, U = P(i, 3).xyz, L = cross(F, U), q = p - A.xyz;
+    return sdEllipsoid(vec3(dot(q, F), dot(q, U), dot(q, L)), vec3(A.w, B.w, P(i, 5).x)); }
+  return udTriangle(p, A.xyz, B.xyz, P(i, 5).xyz) - A.w;
+}
+// Neo's long fur: how far prim i's surface is pushed out at p (plate px). Bone-space noise (it moves with him, the fur
+// does not boil between frames), stretched along the prim's axis so it reads as locks, ragged at the silhouette.
+// Row 7 .x = the fluff amount (0 = bare: eyes, whiskers, bell). Only evaluated near the surface.
+float furOut(int i, vec3 p, float di) {
+  float fl = P(i, 7).x;
+  if (fl <= 0.0 || di > 2.4 * fl + 1.5) return 0.0;
+  vec3 F = P(i, 2).xyz, U = P(i, 3).xyz, q = p - P(i, 4).xyz;
+  vec3 lp = vec3(dot(q, F), dot(q, U), dot(q, cross(F, U))) / uK;
+  float sd = float(i) * 7.13;
+  float nz = 0.62 * noise(lp * vec3(0.14, 0.40, 0.40) + sd) + 0.38 * noise(lp * vec3(0.30, 0.95, 0.95) + sd + 4.1);
+  return fl * (1.75 * nz - 0.30);
+}
+float smin(float a, float b, float k, out float h) { if (a > 1e8) { h = 1.0; return b; } if (b > 1e8) { h = 0.0; return a; }
+  h = clamp(0.5 + 0.5 * (a - b) / k, 0.0, 1.0); return a * (1.0 - h) + b * h - k * h * (1.0 - h); }
+// prims flagged "hang" (row 5 .w = 1) may go below the support plane (a tail over an edge); the rest is cut flat at it
+float map(vec3 p) {
+  float d = 1e9, dh = 1e9, h;
+  for (int i = 0; i < uN; i++) {
+    float di = prim(i, p), k = max(P(i, 2).w, 0.01);
+    di -= furOut(i, p, di);
+    if (P(i, 5).w > 0.5) dh = smin(dh, di, k, h); else d = smin(d, di, k, h);
+  }
+  d = max(d, uGround - (p.y - max(p.z, 0.0) * uTan));       // nothing of him shows below the anchor line (v4)
+  return smin(d, dh, 2.5, h);
+}
+vec3 calcN(vec3 p) { vec2 e = vec2(0.55, -0.55);       // Neo: a wider normal tap - the fur lumps shade soft, the silhouette stays ragged
+  return normalize(e.xyy * map(p + e.xyy) + e.yyx * map(p + e.yyx) + e.yxy * map(p + e.yxy) + e.xxx * map(p + e.xxx)); }
+
+// Neo's coat: near-black with a warm undertone; RUST is the brownish undercoat that shows in streaks where the fur parts
+// (both photos: brown in the light on his back and flanks). The cool blue-grey sheen is added in main(), not here.
+const vec3 BLACK = vec3(0.062, 0.058, 0.064), BLACK_D = vec3(0.040, 0.037, 0.043), RUST = vec3(0.150, 0.098, 0.068);
+vec3 fur(vec3 lp, float sc, float rust) {
+  float n = fbm(lp * 0.30 + 2.0);
+  float st = smoothstep(0.35, 0.85, 0.5 + 0.5 * sin(sc + n * 4.0));          // locks: lighter / darker strands
+  vec3 c = mix(BLACK, BLACK_D, 0.55 * st);
+  return mix(c, RUST, rust * smoothstep(0.48, 0.80, n));
+}
+
+// albedo of prim i at p; gl = how much the point ignores shading (eyes, whiskers, bell); gSh = sheen scale (the short
+// face fur shines less than the long coat)
+float gSh = 1.0;
+vec3 material(int i, vec3 p, vec3 n, out float gl) {
+  gl = 0.0; gSh = 1.0;
+  vec4 A = P(i, 0), B = P(i, 1), M = P(i, 6);
+  vec3 F = P(i, 2).xyz, U = P(i, 3).xyz, L = cross(F, U), q = p - P(i, 4).xyz;
+  vec3 lp = vec3(dot(q, F), dot(q, U), dot(q, L)) / uK;
+  int id = int(P(i, 3).w + 0.5);
+  vec3 ba = B.xyz - A.xyz; float t = clamp(dot(p - A.xyz, ba) / max(dot(ba, ba), 1e-4), 0.0, 1.0);
+  if (id == 1) {                                   // torso: rust shows most on the back and flanks
+    float dn = lp.y / 19.0;
+    return fur(lp, lp.x * 0.5 + dn * 2.0, 0.75 * smoothstep(-0.4, 0.6, dn));
+  }
+  if (id == 2) {                                   // neck + ruff; the thin dark collar band at m.y
+    float tt = lp.x / max(M.x, 1.0);
+    vec3 c = fur(lp, tt * 5.0, 0.45);
+    float band = smoothstep(0.030, 0.012, abs(tt - M.y) - 0.030);
+    band *= 1.0 - smoothstep(2.0 * uK, 4.2 * uK, sdRoundCone(p, A.xyz, B.xyz, A.w, B.w));
+    return mix(c, vec3(0.020, 0.020, 0.026), band * M.z);
+  }
+  if (id == 3) {                                   // head group: frame at the skull centre, f = nose, u = crown; m.x = R
+    vec3 h = lp / M.x; float az = abs(h.z);
+    gSh = mix(0.55, 1.0, smoothstep(0.55, 1.0, az) + smoothstep(0.1, -0.5, h.x));       // the mask of the face shines less
+    vec3 c = fur(lp, h.z * 10.0 + h.x * 2.0, 0.35 * smoothstep(0.0, 0.6, h.y) + 0.25 * smoothstep(0.3, -0.6, h.x));
+    // the lie of the fur: streaks out from the nose, over the forehead and back along the cheeks
+    c *= 0.92 + 0.16 * fbm(vec3(atan(h.y + 0.30, h.z) * 16.0, length(vec2(h.y + 0.30, h.z)) * 2.2, h.x * 1.5));
+    // whisker pads: a faint row of dots
+    if (h.x > 0.95 && h.y < -0.42) {
+      vec2 wp = vec2(az - 0.20, h.y + 0.56);
+      vec2 cell = vec2(wp.x / 0.085, wp.y / 0.062 + 0.5 * floor(wp.x / 0.085));
+      float dots = smoothstep(0.26, 0.12, length(fract(cell) - 0.5)) * step(0.0, wp.x) * step(wp.x, 0.34) * step(-0.14, wp.y) * step(wp.y, 0.045);
+      c = mix(c, vec3(0.02), 0.5 * dots);
+    }
+    // black nose leather: a soft heart, a little satin on top
+    if (h.x > 0.95) {
+      float ny = (h.y + 0.585) / 0.265;
+      float nw = 0.218 * pow(clamp(ny, 0.0, 1.0), 0.46) * (1.0 - 0.16 * smoothstep(0.72, 1.0, ny));
+      float inN = smoothstep(-0.03, 0.03, ny) * smoothstep(1.07, 0.93, ny) * smoothstep(0.022, -0.022, az - nw);
+      vec3 leather = mix(vec3(0.020, 0.018, 0.022), vec3(0.085, 0.080, 0.090), smoothstep(0.35, 0.95, ny));
+      c = mix(c, leather, inN);
+      float ph = smoothstep(0.022, 0.008, az) * step(h.y, -0.580) * step(-0.735, h.y);
+      float mo = smoothstep(0.030, 0.010, abs(h.y + 0.735 + 0.26 * az - 1.05 * az * az)) * smoothstep(0.24, 0.13, az);
+      c = mix(c, vec3(0.012), max(ph, mo) * 0.7);
+    }
+    // eyes: pale yellow-green / chartreuse, big pupils, the upper lid low and slanting a little down to the nose -
+    // the half-lidded judging look of both photos
+    if (h.x > 0.30) {
+      for (int k = 0; k < 2; k++) {
+        float sg = k == 0 ? -1.0 : 1.0; float open = k == 0 ? uFace.x : uFace.y;
+        vec2 e = vec2((h.z - sg * 0.500) * sg, h.y - 0.040) / 0.98;
+        e.y -= 0.10 * e.x;
+        float ed = max(length(e - vec2(0.0, 0.088)), length(e + vec2(0.0, 0.088))) - 0.294;
+        if (ed < 0.16) {
+          float ey = e.y;
+          float lid = mix(-0.205, 0.270, open) - 0.15 * e.x * e.x + 0.10 * e.x * smoothstep(0.0, 0.4, open);   // inner end lower: judging
+          float inside = smoothstep(0.030, 0.0, ed);
+          float rr = length(e * vec2(1.0, 1.12));
+          vec3 iris = mix(vec3(0.860, 0.880, 0.560), vec3(0.740, 0.800, 0.440), smoothstep(0.06, 0.20, rr));   // pale chartreuse, greener out
+          iris = mix(iris, vec3(0.470, 0.560, 0.300), smoothstep(0.21, 0.29, rr));                          // a green-olive rim
+          iris *= 0.92 + 0.16 * fbm(vec3(atan(e.y, e.x) * 5.0, rr * 9.0, 1.7));
+          float pu = smoothstep(0.022, -0.022, length(e / vec2(uFace.z * 0.95, 0.170)) - 1.0);
+          iris = mix(iris, vec3(0.030, 0.030, 0.032), pu);
+          iris *= mix(0.70, 1.0, smoothstep(0.11, -0.03, ey - lid));
+          iris = mix(iris, vec3(0.97, 0.97, 0.93), 0.80 * smoothstep(0.036, 0.016, length(e - vec2(-0.070, min(0.030, lid - 0.055)))));
+          vec3 lidc = c * 0.95;
+          vec3 ec = mix(iris, lidc, smoothstep(-0.010, 0.010, ey - lid));
+          float line = smoothstep(0.026, 0.008, abs(ey - lid)) * step(ed, 0.0);
+          float rim = smoothstep(-0.027, -0.006, ed);
+          ec = mix(ec, vec3(0.012), max(line * 0.9, rim * step(ey, lid + 0.02) * 0.6));
+          c = mix(c, ec, inside);
+          float shut = smoothstep(0.16, 0.04, open) * smoothstep(0.030, 0.010, abs(e.y + 0.075 - 0.55 * e.x * e.x)) * smoothstep(0.30, 0.24, abs(e.x));
+          c = mix(c, vec3(0.010), 0.85 * shut);
+          gl = max(gl, inside * (1.0 - smoothstep(-0.012, 0.012, ey - lid)) * 0.80);
+        }
+      }
+    }
+    return c;
+  }
+  if (id == 4) {                                   // ears: black backs; inside dark grey-brown skin under grey furnishings
+    vec3 g = fur(lp, lp.y * 0.8, 0.25);
+    if (M.w > 0.5) return g;                       // the back ridge and the tip tufts
+    float front = smoothstep(0.0, 0.30, dot(n, F));
+    float tt = clamp(lp.y / M.x, 0.0, 1.0);
+    float a = (lp.z * M.z) / max(M.y * (1.0 - 0.80 * tt) * 1.10, 0.7);
+    float rim = max(smoothstep(0.80, 0.98, abs(a)), smoothstep(0.86, 0.97, tt));
+    vec3 skin = mix(vec3(0.115, 0.085, 0.080), vec3(0.175, 0.130, 0.120), smoothstep(-0.05, 0.60, tt - 0.30 * a));
+    float hair = fbm(vec3((tt - 0.85 * a) * 13.0, (a + 0.6 * tt) * 1.3, 3.0));
+    float tuft = smoothstep(0.30, 0.55, hair) * smoothstep(1.05, -0.10, a) * smoothstep(0.97, 0.50, tt);
+    tuft = max(tuft, 0.7 * smoothstep(0.40, -0.40, a) * smoothstep(0.80, 0.30, tt));
+    vec3 inner = mix(skin, vec3(0.30, 0.29, 0.29), tuft);
+    inner = mix(inner, g, rim);
+    gl = 0.10 * front * (1.0 - rim);
+    return mix(g, inner, front);
+  }
+  if (id == 5) return fur(lp, lp.y * 0.9, 0.25);           // front legs, paws
+  if (id == 6) return fur(lp, t * 6.0 + 1.0, 0.55);       // hind thigh (britches)
+  if (id == 7) return fur(lp, t * 5.0, 0.30);             // hind shank
+  if (id == 8) {                                           // the plume: long locks, rust in the parting
+    float s = mix(M.x, M.y, t);
+    return fur(lp * vec3(0.5, 1.4, 1.4), s * 30.0, 0.65);
+  }
+  if (id == 9) { gl = 0.8; return vec3(0.93, 0.92, 0.88); }                       // whiskers
+  if (id == 10) {                                          // the little red bell: lit from the top-left, a slot at the bottom
+    gl = 0.30;
+    vec3 c = mix(vec3(0.42, 0.03, 0.05), vec3(0.86, 0.16, 0.16), smoothstep(-0.6, 0.8, n.y * 0.7 - n.x * 0.3));
+    c = mix(c, vec3(1.0, 0.82, 0.78), smoothstep(0.86, 0.97, dot(n, normalize(vec3(-0.35, 0.80, 0.50)))));
+    return c;
+  }
+  return BLACK;
+}
+vec3 albedo(vec3 p, vec3 n, out float gl) {
+  float d = 1e9, h, g, shk = 1.0; vec3 c = vec3(1.0); gl = 0.0;
+  for (int i = 0; i < uN; i++) {
+    float di = prim(i, p), k = max(P(i, 2).w, 0.01);
+    di -= furOut(i, p, di);                        // the same fur map() saw: else bare prims (whiskers) win at the fur's surface
+    d = smin(d, di, k, h);
+    if (h > 0.002) { vec3 ci = material(i, p, n, g); c = mix(c, ci, h); gl = mix(gl, g, h); shk = mix(shk, gSh, h); }
+  }
+  gSh = shk;
+  return c;
+}
+float shadow(vec3 ro, vec3 rd) { float res = 1.0, t = 0.6;
+  for (int i = 0; i < 18; i++) { float h = map(ro + rd * t); res = min(res, 7.0 * h / t); t += clamp(h, 0.5, 4.0); if (res < 0.02 || t > 60.0) break; }
+  return clamp(res, 0.0, 1.0); }
+float ao(vec3 p, vec3 n) { float o = 0.0, s = 1.0;
+  for (int i = 1; i <= 4; i++) { float h = 0.9 * float(i); o += (h - map(p + n * h)) * s; s *= 0.6; }
+  return clamp(1.0 - 0.34 * o, 0.0, 1.0); }
+float band(float e, float x) { return smoothstep(e - 0.075, e + 0.075, x); }
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes;
+  vec2 s = vec2(uView.x + uv.x * uView.z, uView.y + uv.y * uView.w);       // screen: x right, v up, anchor at 0
+  if (length(s - uBound.xy) > uBound.z) { outc = vec4(0.0); return; }
+  float sp = sin(uPitch), cp = cos(uPitch);
+  vec3 rd = vec3(0.0, -sp, -cp), up = vec3(0.0, cp, -sp);
+  vec3 ro = vec3(s.x, 0.0, 0.0) + up * s.y - rd * 260.0;
+  float t = 0.0; bool hit = false;
+  for (int i = 0; i < 200; i++) { float d = map(ro + rd * t); if (d < 0.012) { hit = true; break; } t += d * (d < 6.0 ? 0.52 : 0.82); if (t > 520.0) break; }
+  if (!hit) { outc = vec4(0.0); return; }
+  vec3 p = ro + rd * t, n = calcN(p);
+  float gl; vec3 alb = albedo(p, n, gl);
+  if (uStyle < 0.5) { outc = vec4(alb, 1.0); return; }
+  vec3 Lk = normalize(vec3(0.22, 0.86, 0.46)), Lf = normalize(vec3(-0.62, 0.22, 0.75)), Lb = normalize(vec3(0.30, 0.42, -0.86));
+  float jit = (fbm(p * 1.7) - 0.5) * 0.05;
+  float kd = clamp(dot(n, Lk), 0.0, 1.0) * mix(1.0, shadow(p + n * 0.35, Lk), 0.8);
+  float lit = 0.34 * band(0.08, kd + jit) + 0.33 * band(0.40, kd + jit) + 0.33 * band(0.74, kd + jit);
+  lit = mix(lit, kd, 0.16);
+  float occ = ao(p, n);
+  float fill = clamp(dot(n, Lf), 0.0, 1.0);
+  float rim = pow(1.0 - clamp(dot(n, -rd), 0.0, 1.0), 2.2) * clamp(dot(n, Lb) + 0.25, 0.0, 1.0);
+  // daylight (uNight 0: the studies for the likeness board, lit like the owner's photos)
+  vec3 ambD = mix(vec3(0.41, 0.36, 0.29), vec3(0.52, 0.53, 0.50), 0.5 + 0.5 * n.y) * mix(0.62, 1.0, occ);
+  vec3 cD = alb * (ambD + vec3(1.00, 0.935, 0.76) * 0.54 * lit + vec3(0.52, 0.64, 0.84) * 0.15 * band(0.3, fill));
+  cD += alb * vec3(1.0, 0.86, 0.60) * 0.22 * rim;
+  // the room at night (uNight 1: every sprite): the ceiling strips are the only key, the walls give back a dim
+  // green-grey, the counter a brown bounce from below, the street a little cold fill; the shadow side goes dark, like
+  // the man and the dwarfs. Values match their sprites with the lights ON; the native code dims further (lights.rs).
+  vec3 ambN = mix(vec3(0.195, 0.142, 0.095), vec3(0.212, 0.236, 0.218), 0.5 + 0.5 * n.y) * mix(0.50, 1.0, occ);
+  vec3 cN = alb * (ambN + vec3(1.00, 0.885, 0.650) * 0.55 * lit + vec3(0.34, 0.50, 0.64) * 0.09 * band(0.3, fill));
+  cN += alb * vec3(1.0, 0.80, 0.50) * 0.17 * rim;
+  vec3 c = mix(cD, cN, uNight);
+  // Neo is black: what shows him is the light ON the fur, not its colour. On fur (dark albedo, not eyes / bell /
+  // whiskers) add a cool blue-grey sheen where the key strikes (strand-broken, banded like the toon ramp), a little
+  // from the cold street fill, and a stronger cool rim from the shop window behind - the silhouette always reads.
+  float furM = (1.0 - smoothstep(0.16, 0.30, max(alb.r, max(alb.g, alb.b)))) * (1.0 - gl);
+  float strand = 0.62 + 0.75 * fbm(p * vec3(0.7, 3.2, 0.7) + 1.3);
+  float sh = (0.40 * smoothstep(0.25, 0.60, kd + jit) + 0.60 * smoothstep(0.55, 0.90, kd + jit)) * strand;
+  vec3 SHD = vec3(0.27, 0.285, 0.32), SHN = vec3(0.235, 0.255, 0.300);
+  vec3 sheen = mix(SHD * (0.85 * sh + 0.20 * band(0.3, fill)) + vec3(0.40, 0.42, 0.46) * 0.45 * rim,
+                   SHN * (0.80 * sh + 0.22 * band(0.3, fill)) + vec3(0.30, 0.34, 0.42) * 0.95 * rim, uNight) * mix(0.55, 1.0, occ);
+  c += furM * sheen * 0.55 * gSh;
+  c *= 0.965 + 0.07 * fbm(p * vec3(1.6, 0.9, 1.6));                          // a little brush grain in the fur
+  c = mix(c, alb * mix(1.02, 0.66, uNight), gl);
+  float lum = dot(c, vec3(0.299, 0.587, 0.114)); c = mix(vec3(lum), c, mix(0.86, 0.76, uNight));
+  outc = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+const mat = new THREE.RawShaderMaterial({
+  glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false,
+  vertexShader: 'in vec3 position; void main(){ gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: FRAG,
+  uniforms: { uP: { value: tex }, uN: { value: 0 }, uView: { value: new THREE.Vector4() }, uRes: { value: new THREE.Vector2() }, uPitch: { value: PITCH },
+    uGround: { value: 0 }, uFace: { value: new THREE.Vector4(0.6, 0.6, 0.075, 0) }, uBound: { value: new THREE.Vector3(0, 0, 1e4) }, uK: { value: K }, uStyle: { value: 1 }, uNight: { value: 1 }, uTan: { value: Math.tan(PITCH) } },
+});
+const scene = new THREE.Scene(); scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat));
+const cam = new THREE.Camera();
+
+// ------------------------------------------------------------------ small vector kit
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const len = (a) => Math.hypot(a[0], a[1], a[2]), norm = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const mix = (a, b, k) => a + (b - a) * k, mix3 = (a, b, k) => [mix(a[0], b[0], k), mix(a[1], b[1], k), mix(a[2], b[2], k)];
+const D = Math.PI / 180, sin = Math.sin, cos = Math.cos, PI = Math.PI;
+const rot2 = (x, y, a) => [x * cos(a) - y * sin(a), x * sin(a) + y * cos(a)];
+const ease = (k) => k * k * (3 - 2 * k), clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+function ik(S, W, l1, l2, pole) {                  // the middle joint of a two-bone limb
+  let d = sub(W, S); const L = clamp(len(d), Math.abs(l1 - l2) + 0.05, l1 + l2 - 0.02), n = norm(d);
+  const a = (l1 * l1 - l2 * l2 + L * L) / (2 * L), h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+  let pl = sub(pole, S); pl = norm(sub(pl, mul(n, dot(pl, n))));
+  return add(add(S, mul(n, a)), mul(pl, h));
+}
+
+// ------------------------------------------------------------------ the cat
+// ids: 1 torso 2 neck 3 head 4 ear 5 white leg/paw 6 hind thigh 7 hind shank 8 tail 9 whisker 10 tag
+const ID = { torso: 1, neck: 2, head: 3, ear: 4, white: 5, thigh: 6, shank: 7, tail: 8, whisk: 9, tag: 10 };
+const X = [1, 0, 0], Y = [0, 1, 0], Z = [0, 0, 1];
+// bones (model units). v4: a BIG, chubby cat (the owner: "tombiş bir garfield gibi", but ginger AND white): a round
+// barrel on thick legs with a heavy belly slung under a level back, a thick neck inside a ruff, a proud chest and a big
+// round face - full cheeks, a wide muzzle - carried up over the chest, not out in front of it (v3 stood hunched)
+// legs. v5 (the owner: "arka patileri çömelerek yürüyor gibi ... gerçek kedininkine benzer olsun"): a real cat's hind leg -
+// femur forward and down from the hip to a stifle tucked in the flank, tibia back and down to the HOCK, which is a clear
+// point in the air behind him, then a long slim metatarsus down to the toes: he stands on his toes (digitigrade).
+// v4 folded the same bones with the hock 14 units up and the metatarsus at 119 deg: the whole foot lay nearly flat, a
+// rabbit's, and the knee stuck out - he walked crouching. pose.leg blends the two builds (1 = v5, 0 = v4): the lying and
+// sitting poses keep leg 0 and stay pixel-identical to v4 (radio / pet / type alignment), everything on its feet is 1.
+const LEG4 = { f: 17.0, h1: 17.6, h2: 17.6, mt: 12.5, hx: 0, hy: -3.5, r0: 12.6, r1: 7.2, r2: 4.8, r3: 4.4 };
+const LEG5 = { f: 19.6, h1: 17.0, h2: 19.0, mt: 13.2, hx: -6.0, hy: -1.5, r0: 12.8, r1: 8.0, r2: 4.0, r3: 3.6 };
+const HS = 1.14;                     // Neo: a medium-large head (Kasım 1.21, the big round tom's); the fur makes up the rest
+// fluff per prim id (plate px the fur reaches past the body at most ~1.45x this); single prims override with .fl
+const FLUFF = { 1: 2.1, 2: 3.3, 3: 0.9, 4: 0, 5: 1.0, 6: 2.7, 7: 1.3, 8: 3.7, 9: 0, 10: 0 };
+const BELLY = [0.85, 0.86, 0.84];    // Neo is not chubby: belly drop / depth / width vs Kasım's
+const SLIM = 0.93;                   // barrel radii vs Kasım's
+// v6 face: the ears (head units, see buildCat): inner root, outer root, back root, tip
+const EAR6 = { b0: [1.3, 9.2, 4.1], b1: [-2.6, 2.9, 11.9], bb: [-4.8, 6.0, 8.4], ap: [-2.4, 18.2, 12.8] };
+const CROWN6 = 10.8;                 // the top of the skull, head units (v5: 9.9): a taller forehead over the eyes
+function buildCat(p) {
+  const out = [];
+  const cone = (a, b, r1, r2, k, id, fr, m, hang) => out.push({ ty: 0, a, b, r1, r2, k, id, f: fr ? fr.f : X, u: fr ? fr.u : Y, o: fr ? fr.o : a, m: m || [0, 0, 0, 0], hang: hang ? 1 : 0 });
+  const sph = (c, r, k, id, fr, m) => cone(c, c, r, r, k, id, fr, m);
+  const ell = (c, r, k, id, fr, m, ax) => out.push({ ty: 1, a: c, b: c, r1: r[0], r2: r[1], e: [r[2], 0, 0], k, id, f: fr.f, u: fr.u, o: fr.o, m: m || [0, 0, 0, 0], hang: 0, ef: ax ? ax.f : fr.f, eu: ax ? ax.u : fr.u });
+  const tri = (a, b, c, th, k, id, fr, m) => out.push({ ty: 2, a, b, r1: th, r2: 0, e: c, k, id, f: fr.f, u: fr.u, o: fr.o, m: m || [0, 0, 0, 0], hang: 0 });
+  const FL = (x) => { out[out.length - 1].fl = x; };          // fluff of the prim just added
+  // ---- torso
+  const H = p.H, C = p.C, sf = norm(sub(C, H)), su = [-sf[1], sf[0], 0];
+  const mid = mul(add(H, C), 0.5), Bm = add(mid, mul(su, -p.sag));
+  const TF = { f: sf, u: su, o: mid };
+  cone(H, Bm, p.rH, p.rB * SLIM, 7, ID.torso, TF);
+  cone(Bm, C, p.rB * SLIM, p.rC * SLIM, 7, ID.torso, TF);
+  sph(add(H, add(mul(sf, -5), mul(su, -1.5))), p.rH - 0.8, 7, ID.torso, TF); FL(2.4);   // rump: round, britches over it
+  sph(add(C, add(mul(sf, 7.0), mul(su, -4.0))), p.rC * SLIM - 2.8, 8, ID.torso, TF); FL(3.4);   // the chest: the ruff
+  // the belly: bel = [along the spine from its middle, below it, half length, half depth, half width]
+  const bl = p.bel;
+  if (bl && bl[2] > 1) { ell(add(mid, add(mul(sf, bl[0]), mul(su, -bl[1] * BELLY[0]))), [bl[2], bl[3] * BELLY[1], bl[4] * BELLY[2]], 8, ID.torso, TF); FL(2.6); }   // the belly fringe hangs
+  // ---- head
+  const HC = add(C, p.neck);
+  const hf0 = [cos(p.hy) * cos(p.hp), sin(p.hp), sin(p.hy) * cos(p.hp)], hl0 = [-sin(p.hy), 0, cos(p.hy)], hu0 = cross(hl0, hf0);
+  const hu = norm(add(mul(hu0, cos(p.hr)), mul(hl0, sin(p.hr)))), hf = hf0, hl = cross(hf, hu);
+  const hs = HS, R = 11 * hs, HF = { f: hf, u: hu, o: HC }, hm = [R, 0, 0, 0];
+  const hp_ = (x, y, z) => add(HC, add(add(mul(hf, x * hs), mul(hu, y * hs)), mul(hl, z * hs)));
+  // neck: chest top -> skull base; thick, it is more ruff than neck
+  const n0 = add(C, add(mul(sf, 5.0), mul(su, 4.5))), n1 = hp_(-4.0, -3.8, 0), nd = norm(sub(n1, n0));
+  let nu = sub(su, mul(nd, dot(su, nd))); nu = len(nu) < 0.2 ? [-nd[1], nd[0], 0] : norm(nu);
+  const NR = [13.4, 11.4];
+  cone(n0, n1, NR[0], NR[1], 7, ID.neck, { f: nd, u: nu, o: n0 }, [len(sub(n1, n0)), 0.56, p.collar ?? 1, 0]);
+  // the head (v6): big and round, a tomcat's. The skull is two masses: a broad lower one that carries the width at eye
+  // level into the full cheeks, and a narrower, higher dome over it, so the crown is ROUND between the ears and not a flat lid
+  // (v5: one ellipsoid 11.7 wide - from the front a helmet). Full round cheeks, a short wide muzzle with fat whisker
+  // pads, a small chin, a brow that overhangs the eyes (21 May 2024, 10 Apr 2023, 15 Mar 2025, the two face photos)
+  ell(hp_(0, -1.4, 0), [10.3 * hs, 8.6 * hs, 11.8 * hs], 4, ID.head, HF, hm); FL(1.0);                                 // skull: the broad lower mass
+  ell(hp_(-0.2, CROWN6 - 9.1, 0), [10.1 * hs, 9.1 * hs, 9.7 * hs], 4, ID.head, HF, hm); FL(0.9);                        // skull: the dome
+  for (const s of [-1, 1]) { sph(hp_(2.4, -5.6, s * 7.6), 6.2 * hs, 4.5, ID.head, HF, hm); FL(2.0); }                // cheeks: the longhair's cheek fluff
+  ell(hp_(9.6, -5.3, 0), [5.6 * hs, 4.4 * hs, 7.0 * hs], 3.2, ID.head, HF, hm); FL(0.25);                              // muzzle: short fur
+  for (const s of [-1, 1]) { sph(hp_(12.1, -6.3, s * 3.7), 3.5 * hs, 1.6, ID.head, HF, hm); FL(0.15); }              // whisker pads
+  sph(hp_(9.4, -9.5, 0), 3.1 * hs, 2.4, ID.head, HF, hm); FL(0.6);                                                     // chin
+  for (const s of [-1, 1]) { cone(hp_(7.6, -8.7, s * 2.0), hp_(-0.8, -7.2, s * 6.6), 2.9 * hs, 4.2 * hs, 3.2, ID.head, HF, hm); FL(1.8); }   // jaw / jowls: the fluff under the chin
+  cone(hp_(5.3, 0.4, 0), hp_(13.2, -3.4, 0), 3.1 * hs, 2.6 * hs, 3.0, ID.head, HF, hm); FL(0.15);                      // nose bridge
+  for (const s of [-1, 1]) { sph(hp_(6.2, 4.0, s * 5.4), 3.5 * hs, 3.5, ID.head, HF, hm); FL(0.35); }                // brow
+  for (const s of [-1, 1]) {                                                                                          // ears
+    // big upright leaves ON THE CORNERS of the skull (v6: the inner root 4.1 out from the middle, v5 2.5; the outer root
+    // low on the side), the tip over the outer root and leaning a little out, the outer edge bowed (21 May 2024);
+    // behind each a furred ridge, so from the side and the back it is a cone and not a card.
+    // ear = flattened sideways, earb = laid back, earL/earR = twitch
+    const fl = p.ear, bk = p.earb || 0, tw = (s < 0 ? p.earL : p.earR) || 0, E6 = EAR6;
+    const b0 = hp_(E6.b0[0], E6.b0[1], s * E6.b0[2]), b1 = hp_(E6.b1[0], E6.b1[1], s * E6.b1[2]), bb = hp_(E6.bb[0], E6.bb[1], s * E6.bb[2]);
+    const ap = hp_(E6.ap[0] - 5.0 * bk - 1.5 * fl, E6.ap[1] - 6.5 * fl - 2.0 * bk + tw, s * (E6.ap[2] + 5.0 * fl + 0.5 * tw));
+    const mid_ = mul(add(b0, b1), 0.5), eu0 = norm(sub(ap, mid_)), en = norm(cross(sub(b1, b0), sub(ap, b0)));
+    const ef = mul(en, dot(en, hf) < 0 ? -1 : 1), eu = norm(sub(eu0, mul(ef, dot(eu0, ef)))), ea = norm(sub(b1, b0));
+    const EF = { f: ef, u: eu, o: mid_ }, em = [len(sub(ap, mid_)), len(sub(b1, b0)) / 2, s, 0];
+    const e0 = add(mix3(b0, ap, 0.42), mul(ea, -1.1)), e1 = add(mix3(b1, ap, 0.38), mul(ea, 2.1));     // the bowed edges
+    tri(b0, b1, ap, 0.44, 1.5, ID.ear, EF, em);
+    tri(b0, e0, ap, 0.44, 0.3, ID.ear, EF, em);
+    tri(b1, e1, ap, 0.44, 0.3, ID.ear, EF, em);
+    cone(add(bb, mul(ef, -1.2)), add(mix3(mid_, ap, 0.86), mul(ef, -0.7)), 3.9, 0.45, 3.6, ID.ear, EF, [em[0], em[1], s, 1]); FL(0.5);   // the back of the ear
+    // Neo: tufts at the tips and a wisp of furnishing sticking out of the inner edge
+    cone(ap, add(ap, add(mul(eu, 3.4), mul(ea, 0.6))), 0.75, 0.18, 0.4, ID.ear, EF, [em[0], em[1], s, 1]); FL(0.3);
+    cone(add(mix3(b0, ap, 0.35), mul(ef, 0.6)), add(add(mix3(b0, ap, 0.55), mul(ef, 2.0)), mul(ea, -1.6)), 0.7, 0.2, 0.3, ID.ear, EF, [em[0], em[1], s, 1]); FL(0.4);
+  }
+  // whiskers (v6): four a side, long and fine, fanned from the pad - the top one nearly level, the rest sweeping down
+  for (const s of [-1, 1]) for (let i = 0; i < 4; i++) {
+    const a = hp_(12.5 - 0.15 * i, -5.9 - i * 0.62, s * (4.6 + 0.25 * i)), b = hp_(10.4 - i * 1.6 + (p.whf || 0), -3.2 - i * 3.6, s * (23.0 - i * 1.0 - (i === 3 ? 2.2 : 0)));
+    cone(a, b, 0.175, 0.07, 0.05, ID.whisk, HF);
+  }
+  for (const s of [-1, 1]) for (let i = 0; i < 2; i++) {        // brow whiskers: long pale hairs up and out over the eyes
+    cone(hp_(7.6, 5.2 + i * 0.8, s * (5.0 + i * 1.6)), hp_(5.0 - i * 2.0, 12.0 + i * 1.5, s * (12.5 + i * 2.5)), 0.14, 0.06, 0.05, ID.whisk, HF);
+  }
+  if ((p.collar ?? 1) > 0.5) {               // the small red bell on its ring, out in front of the ruff
+    const tg = add(mix3(n0, n1, 0.40), add(mul(nu, -(mix(NR[0], NR[1], 0.40) + 4.4)), mul(nd, -0.4)));
+    sph(tg, 2.05, 0.2, ID.tag, HF); FL(0);
+  }
+  const lg = p.leg ?? 0, LG = {}; for (const k of Object.keys(LEG4)) LG[k] = mix(LEG4[k], LEG5[k], lg);
+  // ---- front legs: [paw x, y, z, paw pitch deg]. Thick white columns on big round paws
+  p.F.forEach((q, i) => {
+    const s = i ? 1 : -1, a = (q[3] || 0) * D, paw = [q[0], q[1], q[2]];
+    const S = add(C, [4.0, -4.5, s * 8.2]);
+    const o = (x, y) => { const r = rot2(x, y, a); return add(paw, [r[0], r[1], 0]); };
+    const wr = o(-1.6, 5.0), E = ik(S, wr, LG.f, LG.f, add(S, [-20, -6 + (p.elb || 0), s * 2]));
+    const LF = { f: norm(sub(wr, S)), u: Z, o: S };
+    cone(S, E, 8.3, 6.3, 6, ID.white, LF); cone(E, wr, 6.3, 5.0, 0.8, ID.white, LF);
+    const pf = [cos(a), sin(a), 0], pu = [-sin(a), cos(a), 0];
+    ell(o(1.9, 3.2), [5.7, 3.4, 5.1], 2.2, ID.white, { f: pf, u: pu, o: paw });
+  });
+  // ---- hind legs: [paw x, y, z, paw pitch deg, metatarsus angle deg]
+  out.hind = [];
+  p.G.forEach((q, i) => {
+    const s = i ? 1 : -1, a = (q[3] || 0) * D, ma = (q[4] ?? 119) * D, paw = [q[0], q[1], q[2]];
+    const S = add(H, [LG.hx, LG.hy, s * (10.0 + 1.6 * lg)]);
+    const o = (x, y) => { const r = rot2(x, y, a); return add(paw, [r[0], r[1], 0]); };
+    const md = [cos(ma), sin(ma), 0], at = o(-2.2, 3.5), hk = add(at, mul(md, LG.mt));
+    const Kn = ik(S, hk, LG.h1, LG.h2, add(S, [20, -3 - 9 * lg, s * (4 + 7 * lg)]));
+    const LF = { f: norm(sub(Kn, S)), u: Z, o: S };
+    cone(S, Kn, LG.r0, LG.r1, 6.5 - 3.0 * lg, ID.thigh, LF, [s, 0, 0, 0]); cone(Kn, hk, LG.r1, LG.r2, 0.9, ID.shank, LF, [0, s < 0 ? 0.22 : 0.50, 0, 0]);
+    cone(hk, at, LG.r2, LG.r3, 0.7, ID.white, LF);
+    out.hind.push([S, Kn, hk, at, paw]);                       // the bone chain, for the gait study on the sheet
+    if (lg > 0.02) cone(hk, add(hk, mul(md, 2.1 * lg)), LG.r2 * 0.94, 2.4 * lg, 1.0, ID.white, LF);      // the point of the hock (the heel bone stands out behind the joint)
+    const pf = [cos(a), sin(a), 0], pu = [-sin(a), cos(a), 0];
+    ell(o(1.9, 3.2), [5.8, 3.4, 5.0], 2.0, ID.white, { f: pf, u: pu, o: paw });
+  });
+  // ---- tail: 7 segments, [elevation, azimuth] in degrees per segment (0, 0 = straight back); thick and fluffy
+  let tp = add(H, add(mul(sf, -13.5 + (p.tb ? p.tb[0] : 0)), mul(su, 5.5 + (p.tb ? p.tb[1] : 0))));
+  const TR = [4.4, 5.6, 6.8, 7.6, 7.9, 7.7, 6.9, 5.4], SL = 8.6, nT = p.tail.length;     // Neo: the plume (Kasım 5.4 .. 3.9)
+  for (let i = 0; i < nT; i++) {
+    const e = p.tail[i][0] * D, az = p.tail[i][1] * D, d = [-cos(e) * cos(az), sin(e), cos(e) * sin(az)], q = add(tp, mul(d, SL));
+    const tu = Math.abs(d[1]) > 0.9 ? X : Y; let uu = norm(sub(tu, mul(d, dot(tu, d))));
+    cone(tp, q, TR[i], TR[i + 1], i ? 0.5 : 5, ID.tail, { f: d, u: uu, o: tp }, [i / nT, (i + 1) / nT, 0, 0], p.hang && i >= (p.hangFrom ?? 0));
+    tp = q;
+  }
+  out.tailTip = tp; out.headTop = hp_(0, CROWN6, 0); out.head = HC; out.nose = hp_(15.4, -4.8, 0); out.brow = hp_(8.8, 5.6, 0); out.earTip = hp_(EAR6.ap[0], EAR6.ap[1], 0);
+  out.back = [add(C, mul(su, p.rC)), add(Bm, mul(su, p.rB)), add(H, mul(su, p.rH))];       // the top line: withers, mid back, croup
+  return out;
+}
+
+// world transform: yaw th about y (th = 0 faces +x; local +z = his right) then translate
+// The bake camera looks down PITCH, so a point on the support plane toward the viewer would project below the anchor
+// line (v3: the wrapped tail and the near paws sat 2-2.5 px under the counter's edge). v4: what lies low on the near side
+// is lifted onto the line (fading out LIFT above the plane), and the shader cuts the rest along the same edge-on plane.
+const TANP = Math.tan(PITCH), LIFT = 13 * K;
+let SHEAR = 1;
+function toWorld(prims, th, root) {
+  const fx = [cos(th), 0, sin(th)], rz = [-sin(th), 0, cos(th)];
+  const P = (v) => { const y = K * v[1] + root[1], z = K * (v[0] * fx[2] + v[2] * rz[2]) + root[2];
+    return [K * (v[0] * fx[0] + v[2] * rz[0]) + root[0], y + (SHEAR && y > -1 ? Math.max(z, 0) * TANP * clamp(1 - y / LIFT, 0, 1) : 0), z]; };
+  const V = (v) => [v[0] * fx[0] + v[2] * rz[0], v[1], v[0] * fx[2] + v[2] * rz[2]];
+  const w = prims.map((q) => ({ ...q, r1: q.r1 * K, r2: q.r2 * K, k: q.k * K, a: P(q.a), b: P(q.b), f: V(q.ty === 1 ? q.ef : q.f), u: V(q.ty === 1 ? q.eu : q.u), cf: V(q.f), cu: V(q.u), o: P(q.o), e: q.ty === 2 ? P(q.e) : q.ty === 1 ? [q.e[0] * K, 0, 0] : q.e }));
+  for (const k of ['tailTip', 'headTop', 'head', 'nose', 'brow', 'earTip']) w[k] = P(prims[k]);
+  w.back = (prims.back || []).map(P); w.hind = (prims.hind || []).map((ch) => ch.map(P));
+  return w;
+}
+function upload(w) {
+  data.fill(0);
+  w.forEach((q, i) => {
+    const set = (r, v) => data.set(v, (r * MAXP + i) * 4);
+    set(0, [...q.a, q.r1]); set(1, [...q.b, q.r2]); set(2, [...q.cf, q.k]); set(3, [...q.cu, q.id]); set(4, [...q.o, q.ty]);
+    set(5, [...(q.e || [0, 0, 0]), q.hang]); set(6, q.m); set(7, [q.fl ?? FLUFF[q.id] ?? 0, 0, 0, 0]);
+  });
+  tex.needsUpdate = true; mat.uniforms.uN.value = w.length;
+  if (w.length > MAXP) throw new Error('too many prims ' + w.length);
+}
+const toScreen = (v) => [v[0], v[1] * cos(PITCH) - v[2] * sin(PITCH)];
+
+// ------------------------------------------------------------------ poses (cat-local: +x nose, +y up, +z his right; v = +1 when the viewer is on his right)
+const MA0 = 100;                      // the metatarsus when he stands: nearly upright, the hock a little behind the toes
+const T_UP = [[56, 0], [76, 0], [88, 0], [94, 0], [99, 0], [110, 0], [136, 0]];
+const wrap = (v, e0 = -18) => [[e0, 38 * v], [-4, 70 * v], [0, 100 * v], [0, 128 * v], [0, 150 * v], [2, 165 * v], [4, 174 * v]];
+// v4 posture: the back is level from the croup to the withers (the belly hangs UNDER it), the chest is out, the neck
+// goes up and the big head sits over the chest, looking a little up and well round to the room
+const stand = (v) => ({
+  H: [-25, 46, 0], C: [20, 47, 0], rH: 17.4, rB: 19.2, rC: 17.0, sag: 1.2, bel: [-3, 11.0, 21, 15.5, 20.5],
+  neck: [11.5, 26.5, 0], hy: 0.52 * v, hp: 0.03, hr: 0,
+  F: [[23.5, 0, -8.6, 0], [25, 0, 8.6, 0]], G: [[-35.5, 0, -10.5, 0, MA0], [-33.5, 0, 10.5, 0, MA0]],
+  tail: T_UP, eye: [0.62, 0.62], pupil: 0.105, ear: 0, earb: 0, earL: 0, earR: 0, ry: 0.13, clip: 1, hang: 0, elb: 0, tb: [0, 0], collar: 1, whf: 0, leg: 1,
+});
+// v4's stand, kept as the base of the lying / sitting poses below: they spread it and must not move (see LEG4)
+const stand4 = (v) => ({ ...stand(v), H: [-25, 40, 0], C: [20, 42, 0], bel: [-3, 11.5, 21, 15.5, 20.5], G: [[-24.5, 0, -10.5, 0, 119], [-22.5, 0, 10.5, 0, 119]], leg: 0 });
+// sitting tall and round (21 May 2024, the bathroom): a pear - wide haunches, the belly out over the hind feet, a tall
+// white chest and the big face on top
+const sit = (v) => ({ ...stand4(v),
+  H: [-9.5, 17, 0], C: [8.5, 45.5, 0], rH: 20.0, rB: 20.0, rC: 15.6, sag: 3.0, bel: [-9, 5.5, 15, 15, 21.5],
+  neck: [5.5, 25, 0], hy: 0.66 * v, hp: -0.02,
+  F: [[16.5, 0, -6.8, 0], [18.2, 0, 6.8, 0]], G: [[5, 0, -13.5, 0, 176], [6.5, 0, 13.5, 0, 176]],
+  tail: wrap(v), ry: 0.42, tb: [0, -1],
+});
+const loaf = (v) => ({ ...stand4(v),
+  H: [-16.5, 17, 0], C: [15, 18.5, 0], rH: 19.0, rB: 21.0, rC: 17.6, sag: -1.6, bel: [-1, 3, 19, 16, 23.5],
+  neck: [11.5, 20.5, 0], hy: 0.52 * v, hp: 0.0,
+  F: [[20.5, 0, -6.2, 0], [22, 0, 6.2, 0]], G: [[-5, 0, -14, 0, 177], [-4, 0, 14, 0, 177]],
+  tail: wrap(v, -12), eye: [0.34, 0.34], ry: 0.16, tb: [0, -4],
+});
+// standing on something small (the radio is 96 px wide and his anchor up there is fixed): feet gathered under him
+const perch = (v) => ({ ...stand(v), H: [-25, 45, 0], G: [[-30.5, 0, -10.5, 0, 107], [-28.5, 0, 10.5, 0, 107]] });
+const HANG = [[-12, 0], [-52, 0], [-80, 0], [-88, 0], [-90, 0], [-86, 0], [-76, 0]];
+// on the radio: a big cat on a small radio. The anchor is fixed (852, 646) and the man's coat begins ~55 px right of it,
+// so he lies well back: the rump and some belly overhang the left edge, the tail drops past it, the paws are tucked
+const radio = (v) => ({ ...loaf(v),
+  H: [-21, 16.2, 0], C: [9.5, 17.6, 0], rB: 19.8, bel: [-1, 3, 19, 15.5, 24], neck: [10.5, 20.5, 0], hy: 0.50 * v,
+  F: [[21, 0, -6.2, 0], [22.5, 0, 6.2, 0]], G: [[-10, 0, -14, 0, 177], [-9, 0, 14, 0, 177]], tail: HANG, hang: 1, hangFrom: 1, ry: 0.10, tb: [0, -3],
+});
+const sprawl = (v) => ({ ...loaf(v),               // flat across the keys (1 Sep 2024): long and low, hind leg kicked out, tail down
+  H: [-19, 16, 0], C: [18, 16.5, 0], rH: 18.0, rB: 20.0, rC: 17.0, sag: -0.6, bel: [-1, 2, 21, 15.5, 24.5], neck: [13, 17.5, 0], hy: 0.25 * v, hp: 0.02,
+  F: [[37, 0, -6.5, 0], [39, 0, 6.5, 0]], G: [[-31, 0, -13 - 3 * v, 0, 10], [-32, 0, 13 - 3 * v, 0, 10]].map((g, i) => ((i ? 1 : -1) === v ? [-35, 0, 19 * v, 0, 12] : g)),
+  tail: HANG, hang: 1, hangFrom: 1, eye: [0.30, 0.30], ry: 0.08, tb: [0, -3],
+});
+const sleep = (v) => ({ ...loaf(v),
+  H: [-13.5, 17, 0], C: [10.5, 16, 0], rH: 19.0, rB: 21.4, rC: 17.2, sag: -3.4, bel: [-1, 3, 17, 16, 23.5], neck: [10.5, -2.5, 7.5 * v], hy: 0.95 * v, hp: -0.10, hr: 0.30 * v,
+  F: [[23, 0, -3, 0], [25, 0, 4, 0]], tail: wrap(v, -10).map((s, i) => [s[0], s[1] + (i > 2 ? 4 * v : 0)]), eye: [0, 0], ear: 0.12, ry: 0.25, tb: [0, -4],
+});
+const stretch = (v) => ({ ...stand(v),
+  H: [-22, 52.5, 0], C: [15, 19.5, 0], sag: 1.0, bel: [-4, 8, 19, 14.5, 20], neck: [18, 12, 0], hy: 0.30 * v, hp: 0.34, hr: 0,
+  F: [[52, 0, -7.5, 0], [54, 0, 7.5, 0]], G: [[-35.5, 0, -10.5, 0, 93], [-33.5, 0, 10.5, 0, 93]],        // rump up on straight hind legs, forearms along the ground
+  tail: [[70, 0], [88, 0], [100, 0], [110, 0], [120, 0], [132, 0], [150, 0]], eye: [0.06, 0.06], ear: 0.25, earb: 0.6, elb: 6,
+});
+const crouch = (v) => ({ ...stand(v),
+  H: [-20, 29, 0], C: [19.5, 33.5, 0], bel: [-3, 7, 20.5, 15, 21.5], neck: [14, 22, 0], hy: 0.22 * v, hp: 0.42,
+  F: [[23.5, 0, -8.6, 0], [25, 0, 8.6, 0]], G: [[-23, 0, -11, 0, 146], [-21, 0, 11, 0, 146]],             // gathered: hocks down near the ground, the spring wound
+  tail: [[8, 0], [2, 0], [-4, 0], [-6, 0], [0, 0], [10, 0], [22, 0]], eye: [0.95, 0.95], pupil: 0.115, clip: 0,
+});
+const lerpP = (a, b, k) => {                       // pose blend, field by field
+  const o = {};
+  for (const key of Object.keys(a)) {
+    const x = a[key], y = b[key] ?? x;
+    o[key] = typeof x === 'number' ? mix(x, y, k) : Array.isArray(x) ? x.map((e, i) => (Array.isArray(e) ? e.map((n, j) => mix(n, (y[i] ?? e)[j] ?? n, k)) : mix(e, y[i] ?? e, k))) : x;
+  }
+  o.hang = k < 0.5 ? a.hang : b.hang; o.hangFrom = b.hangFrom ?? a.hangFrom; o.clip = Math.min(a.clip, b.clip);
+  return o;
+};
+const tw = (i, n) => 2 * PI * i / n;
+
+// gait: phase offsets per leg [FL, FR, HL, HR]; duty = share of the cycle a paw is down; S = stride (plate px per cycle)
+// v5 hind leg, as a cat's goes (side view, Muybridge's walking cat): the paw comes down ahead of the hip with the
+// metatarsus leaning back (hock behind the toes); through the stance the hip passes over it and the leg opens - stifle
+// and hock extend, the metatarsus swings past upright, the heel peels off and he pushes away off the toes with the hock
+// high BEHIND him; in the swing the hock folds and leads, the paw hangs under it toes down, then reaches forward.
+const kf = (ks, s) => { let i = 0; while (i < ks.length - 2 && s > ks[i + 1][0]) i++; const a = ks[i], b = ks[i + 1], k = clamp((s - a[0]) / (b[0] - a[0]), 0, 1); return mix(a[1], b[1], k * k * (3 - 2 * k)); };
+const HIND = {
+  st_ma: [[0, 110], [0.5, 100], [0.8, 88], [1, 76]], st_pa: [[0, 3], [0.15, 0], [0.72, 0], [1, -24]],
+  sw_ma: [[0, 76], [0.3, 60], [0.65, 88], [1, 110]], sw_pa: [[0, -24], [0.3, -62], [0.7, -18], [1, 3]],
+};
+function gait(v, t, o) {
+  const p = stand(v), L = o.S * o.duty, ph = (k) => ((t - k) % 1 + 1) % 1;
+  const foot = (x0, z, k, lift, hind) => {
+    const u = ph(k); let x, y = 0, pa = 0, ma = MA0;
+    if (u < o.duty) { const s = u / o.duty; x = x0 + L / 2 - L * s;
+      if (hind) { pa = kf(HIND.st_pa, s); ma = kf(HIND.st_ma, s); y = pa < 0 ? 6.2 * sin(-pa * D) : 0; }      // the heel peels off: he turns on the toes, they stay on the ground
+      else pa = s > 0.8 ? -(s - 0.8) * 60 : 0; }
+    else { const s = (u - o.duty) / (1 - o.duty), e = ease(s); x = x0 - L / 2 + L * e;
+      if (hind) { y = lift * sin(PI * Math.min(1, s * 1.12)) ** 0.8; pa = kf(HIND.sw_pa, s); ma = kf(HIND.sw_ma, s); }
+      else { y = lift * sin(PI * s) ** 0.9; pa = -42 * (1 - s) * sin(PI * Math.min(1, s * 1.5)); } }
+    return hind ? [x, y, z, pa, ma] : [x, y, z, pa];
+  };
+  const S0 = stand(v);
+  p.F = [foot(24.2, -8.6, o.ph[0], o.lift, 0), foot(24.2, 8.6, o.ph[1], o.lift, 0)];
+  p.G = [foot(-34.5, -10.5, o.ph[2], o.lift * 1.05, 1), foot(-34.5, 10.5, o.ph[3], o.lift * 1.05, 1)];
+  const a = 2 * PI * t;
+  p.C = [S0.C[0], S0.C[1] + o.bob * sin(2 * a + 0.6), 0]; p.H = [S0.H[0], S0.H[1] + o.bob * sin(2 * a + 0.6 + PI * 0.8), 0];
+  p.sag = S0.sag + 0.8 * sin(2 * a + 2.0);
+  p.neck = [S0.neck[0] + 0.5 + 0.7 * sin(2 * a + 1.2) + (o.reach || 0), S0.neck[1] - 0.4 - o.bob * 0.9 * sin(2 * a + 0.9) - (o.reach || 0) * 0.35, 0];
+  p.bel = [S0.bel[0], S0.bel[1] + 0.5 * sin(2 * a + 2.6), S0.bel[2], S0.bel[3], S0.bel[4] + 0.5 * sin(a)];       // the belly swings
+  p.hp = S0.hp - 0.01 + 0.03 * sin(2 * a + 1.8); p.hy = (o.hy ?? 0.40) * v;
+  p.tail = (o.tail || T_UP).map((s, i) => [s[0] + (i > 1 ? 3.5 * sin(a + i * 0.55) : 0), 5 * sin(a + i * 0.6) * (i / 6)]);
+  p.eye = [0.70, 0.70]; p.ry = o.ry ?? 0.10;
+  return p;
+}
+const WALK = { S: 36, duty: 0.64, ph: [0.25, 0.75, 0.0, 0.5], lift: 6.5, bob: 0.6 };
+const TROT = { S: 50, duty: 0.50, ph: [0.5, 0.0, 0.0, 0.5], lift: 8.0, bob: 1.2, reach: 2.0, hy: 0.22, ry: 0.07,
+  tail: [[38, 0], [56, 0], [68, 0], [76, 0], [82, 0], [92, 0], [112, 0]] };
+
+// ---- every clip: (i, n, v) -> pose (+ .root = [forward px, up px] this frame, .mark = named cat-local points)
+const key = (frames, i) => frames[Math.min(i, frames.length - 1)];
+function blink(p, k) { p.eye = [p.eye[0] * (1 - k), p.eye[1] * (1 - k)]; return p; }
+const CLIPS = {
+  stand: { n: 8, fps: 6, loop: 1, f: (i, n, v) => { const p = stand(v), a = tw(i, n); p.C[1] += 0.25 * sin(a); p.sag += 0.3 * sin(a);
+    p.tail = T_UP.map((s, j) => [s[0] + (j > 2 ? 4 * sin(a + j * 0.5) : 0), (j > 3 ? 7 * sin(a + j * 0.7) : 0)]); return p; } },
+  walk: { n: 12, fps: 12, loop: 1, stride: WALK.S, f: (i, n, v) => gait(v, i / n, WALK) },
+  trot: { n: 8, fps: 14, loop: 1, stride: TROT.S, f: (i, n, v) => gait(v, i / n, TROT) },
+  sit_down: { n: 5, fps: 10, f: (i, n, v) => { const k = ease((i + 1) / n); const p = lerpP(stand(v), sit(v), k);
+    if (k < 1) { p.H[1] -= 3.5 * sin(PI * k); p.tail = p.tail.map((s) => [s[0], s[1]]);
+      p.G = p.G.map((g, j) => [g[0], g[1] + ((i + j) % 2 ? 3.2 : 0.6) * sin(PI * k), g[2], g[3] - ((i + j) % 2 ? 14 : 0) * sin(PI * k), g[4]]); }    // the hind paws step in under him, one then the other
+    return p; } },
+  sit: { n: 12, fps: 8, loop: 1, f: (i, n, v) => { const p = sit(v), a = tw(i, n); p.C[1] += 0.3 * sin(a); p.sag += 0.35 * sin(a);
+    p.tail = p.tail.map((s, j) => [s[0] + (j > 3 ? 14 * Math.max(0, sin(a + (j - 4) * 0.7)) * (j - 3) / 3 : 0), s[1] - v * (j > 2 ? 30 * (j - 2) / 4 * (0.5 - 0.5 * cos(a)) : 0)]);
+    p.earR = i === 7 ? -1.2 : 0; return p; } },
+  sit_blink: { n: 6, fps: 8, f: (i, n, v) => blink(sit(v), [0.45, 0.9, 1, 1, 0.75, 0.3][i]) },
+  loaf_down: { n: 5, fps: 8, f: (i, n, v) => lerpP(sit(v), loaf(v), ease((i + 1) / n)) },
+  loaf: { n: 8, fps: 5, loop: 1, f: (i, n, v) => { const p = loaf(v), a = tw(i, n); p.rB += 0.45 * sin(a); p.sag -= 0.35 * sin(a); p.neck[1] += 0.2 * sin(a);
+    const e = 0.34 - 0.10 * (0.5 - 0.5 * cos(a)); p.eye = [e, e]; p.earL = i === 5 ? -1.4 : 0; return p; } },
+  curl_down: { n: 4, fps: 6, f: (i, n, v) => lerpP(loaf(v), sleep(v), ease((i + 1) / n)) },
+  sleep: { n: 8, fps: 4, loop: 1, f: (i, n, v) => { const p = sleep(v), a = tw(i, n); p.rB += 0.6 * sin(a); p.sag -= 0.45 * sin(a); p.rC += 0.25 * sin(a); p.neck[1] += 0.15 * sin(a); return p; } },
+  stretch: { n: 10, fps: 9, f: (i, n, v) => { const k = [0.22, 0.55, 0.85, 1, 1.04, 1, 1.02, 0.8, 0.45, 0.12][i]; const p = lerpP(stand(v), stretch(v), Math.min(k, 1));
+    if (k > 1) { p.C[1] -= (k - 1) * 30; p.H[1] += (k - 1) * 22; p.F = p.F.map((q) => [q[0] + (k - 1) * 25, q[1], q[2], q[3]]); } return p; } },
+  jump_up: { n: 9, fps: 12, height: 112, f: (i, n, v) => jump(v, i, 112, 1) },
+  jump_down: { n: 8, fps: 12, height: 112, f: (i, n, v) => drop(v, i, 112, 1) },
+  hop_up: { n: 7, fps: 12, height: 40, f: (i, n, v) => jump(v, i, 40, 0) },
+  hop_down: { n: 6, fps: 12, height: 40, f: (i, n, v) => drop(v, i, 40, 0) },
+  type: { n: 8, fps: 10, loop: 1, f: (i, n, v) => typing(v, i) },
+  sprawl_down: { n: 5, fps: 8, f: (i, n, v) => { const k = ease((i + 1) / n), p = lerpP(stand(v), sprawl(v), k); p.hang = 1; p.hangFrom = 1;
+    p.tail = T_UP.map((s, j) => [mix(s[0], HANG[j][0], k) - 60 * sin(PI * k) * (j / 6) * 0.3, 0]); return p; } },
+  sprawl: { n: 8, fps: 5, loop: 1, f: (i, n, v) => { const p = sprawl(v), a = tw(i, n); p.rB += 0.45 * sin(a); p.neck[1] += 0.25 * sin(a);
+    p.tail = HANG.map((s, j) => [s[0] + (j > 3 ? 7 * sin(a + j * 0.6) * (j - 3) / 3 : 0), 0]); return p; } },
+  boop: { n: 10, fps: 10, f: (i, n, v) => boop(v, i) },
+  turn: { n: 7, fps: 10, only: 'R', f: (i, n, v) => { const k = i / (n - 1), p = stand(1), s = sin(PI * k);
+    p.ry = PI * (0.5 - 0.5 * cos(PI * k)) * 1.0; p.ry = mix(0.13, PI - 0.13, ease(k));
+    p.hy = 0.52 * cos(PI * k) + 0.30 * s;   // the head leads the turn
+    p.F = [[23.5 - 3 * s, i % 2 ? 2.2 * s : 0, -8.6, 0], [25 - 3 * s, i % 2 ? 0 : 2.2 * s, 8.6, 0]];
+    p.G = [[-35.5 + 5 * s, i % 2 ? 0 : 2.4 * s, -10.5, i % 2 ? 0 : -10 * s, MA0 + 3 * s], [-33.5 + 5 * s, i % 2 ? 2.4 * s : 0, 10.5, i % 2 ? -10 * s : 0, MA0 + 3 * s]];
+    p.tail = T_UP.map((q, j) => [q[0], -22 * s * (j / 6)]); return p; } },
+  radio_settle: { n: 5, fps: 8, only: 'R', f: (i, n, v) => { const k = ease((i + 1) / n), p = lerpP(perch(v), radio(v), k); p.hang = 1; p.hangFrom = 1;
+    p.tail = T_UP.map((s, j) => [mix(s[0], HANG[j][0], k) - 40 * sin(PI * k) * (j / 6) * 0.3, 0]); return p; } },
+  radio_lie: { n: 8, fps: 5, loop: 1, only: 'R', f: (i, n, v) => { const p = radio(v), a = tw(i, n); p.rB += 0.45 * sin(a); p.sag -= 0.3 * sin(a); p.neck[1] += 0.25 * sin(a);
+    p.tail = HANG.map((s, j) => [s[0] + (j > 1 ? 5.5 * sin(a - j * 0.55) * (j / 6) : 0), 0]);
+    const e = 0.30 - 0.12 * (0.5 - 0.5 * cos(a)); p.eye = [e, e]; return p; } },
+  pet_in: { n: 3, fps: 8, only: 'R', f: (i, n, v) => lerpP(radio(v), petted(v, 0), (i + 1) / (n + 1)) },
+  pet: { n: 12, fps: 8, loop: 1, only: 'R', f: (i, n, v) => petted(v, i) },
+  pet_out: { n: 3, fps: 8, only: 'R', f: (i, n, v) => lerpP(petted(v, 0), radio(v), (i + 1) / (n + 1)) },
+  // v5: the crossing between the two offices (msi <-> monster), and him thinking about it
+  leap_out: { n: 10, fps: 14, f: (i, n, v) => leapOut(v, i) },
+  leap_in: { n: 11, fps: 14, f: (i, n, v) => leapIn(v, i) },
+  look_side: { n: 10, fps: 8, f: (i, n, v) => lookSide(v, i) },
+};
+// ---- the long bound from one office to the other. One flight cut in two: leap_out is the gather, the push and the
+// rise to just past the top, where he is over the edge of the screen; leap_in comes in already falling, lands on the
+// front paws, brings the hind legs under, settles and stands. Poses are cat-local; root = [forward units, up px] moves
+// the anchor, so in the air the support plane is at local y = -root.up / K. Planted paws keep their world x between
+// frames (local x = world x - root x): nothing slides.
+// legs as (near, far): the viewer's side first, whichever way he faces - both facings get the same silhouette
+const two = (v, zz, near, far) => (v > 0 ? [[far[0], far[1], -zz, ...far.slice(2)], [near[0], near[1], zz, ...near.slice(2)]] : [[near[0], near[1], -zz, ...near.slice(2)], [far[0], far[1], zz, ...far.slice(2)]]);
+const tl = (...e) => e.map((x) => [x, 0]);
+const fly = (v, o) => ({ ...stand(v), clip: 0, ry: 0.07, hy: 0.16 * v, eye: [0.86, 0.86], pupil: 0.11, ear: 0.06, earb: 0.35, sag: 2.2, ...o });
+function leapOut(v, i) {
+  const f = (near, far) => two(v, 7.0, near, far), g = (near, far) => two(v, 9.5, near, far);
+  const seq = [
+    // 0 the last trot stride, collecting: front paws down, the hind legs swinging in under the belly
+    { root: [5, 0], clip: 1, H: [-24, 44.5, 0], C: [20, 44, 0], sag: -1.0, neck: [14.5, 22, 0], hp: 0.02, earb: 0.1, F: f([28, 0, 0], [20, 0, -8]), G: g([-19, 5.5, -35, 78], [-25, 3, -25, 84]), tail: tl(25, 35, 42, 46, 50, 56, 66) },
+    // 1 wound up: hind paws planted well forward, hocks down, back arched, eyes on the far side
+    { root: [11, 0], clip: 1, H: [-18, 33, 0], C: [21, 38.5, 0], sag: -4.5, bel: [-3, 8, 20, 15, 21.5], neck: [15, 20, 0], hp: 0.22, earb: 0, F: f([22, 0, -8], [14, 0, -18]), G: g([-14, 0, 0, 142], [-17, 0, 0, 142]), tail: tl(5, 0, -4, -6, -2, 6, 16) },
+    // 2 the push: hind legs opening, heels up, the front end already going up and out, forelegs tucked
+    { root: [24, 0], clip: 1, H: [-17, 42, 0], C: [19, 61, 0], sag: 0, neck: [12, 21, 0], hp: 0.50, F: f([37, 50, 45], [40, 54, 45]), G: g([-27, 1.3, -12, 80], [-30, 1.3, -12, 80]), tail: tl(-20, -14, -8, -4, 0, 6, 14) },
+    // 3 off the toes: one long line from the hind paws to the nose
+    { root: [44, 8], H: [-22, 44, 0], C: [22, 59, 0], sag: 1.5, neck: [15, 16, 0], hp: 0.25, F: f([52, 50, 38], [56, 53, 38]), G: g([-47, -5.8, -60, 52], [-50, -5.8, -60, 52]), tail: tl(-10, -8, -6, -4, -2, 2, 8) },
+    // 4..7 the flight: stretched right out, forelegs reaching, hind legs trailing, the belly swinging under him
+    { root: [67, 28], H: [-25, 45.5, 0], C: [25, 54, 0], sag: 2.5, neck: [16.5, 14.5, 0], hp: 0.10, F: f([61, 42, 34], [65, 46, 34]), G: g([-77, 22, -95, 20], [-74, 26, -95, 20]), tail: tl(4, 4, 4, 6, 8, 10, 14) },
+    { root: [90, 42], H: [-25.5, 46.5, 0], C: [25, 51, 0], sag: 2.8, neck: [17, 13.5, 0], hp: 0.03, F: f([63, 39, 28], [67, 43, 28]), G: g([-80, 25, -98, 16], [-77, 29, -98, 16]), tail: tl(6, 6, 6, 8, 10, 12, 16) },
+    { root: [113, 50], H: [-25.5, 47.5, 0], C: [25, 49, 0], sag: 2.8, neck: [17, 13, 0], hp: 0.0, F: f([64, 35, 20], [68, 39, 20]), G: g([-81, 28, -100, 13], [-78, 32, -100, 13]), tail: tl(8, 8, 8, 10, 12, 14, 18) },
+    { root: [136, 52], H: [-25, 48.5, 0], C: [25, 47, 0], sag: 2.5, neck: [17, 12.5, 0], hp: -0.05, F: f([63, 30, 10], [67, 34, 10]), G: g([-80, 32, -100, 12], [-77, 36, -100, 12]), tail: tl(10, 10, 12, 14, 16, 18, 22) },
+    // 8, 9 over the top: nose down a little, forelegs reaching for the other counter, tail coming up
+    { root: [159, 48], H: [-24, 49.5, 0], C: [25, 45, 0], neck: [17, 12.5, 0], hp: -0.10, F: f([61, 25, 0], [65, 29, 0]), G: g([-77, 36, -98, 12], [-74, 40, -98, 12]), tail: tl(14, 16, 18, 20, 24, 28, 34) },
+    { root: [182, 40], H: [-23, 50.5, 0], C: [24.5, 43, 0], neck: [17, 12, 0], hp: -0.15, F: f([59, 20, -8], [63, 24, -8]), G: g([-72, 40, -92, 16], [-69, 44, -92, 16]), tail: tl(20, 24, 28, 32, 36, 42, 50) },
+  ];
+  return fly(v, seq[i]);
+}
+function leapIn(v, i) {
+  const f = (near, far) => two(v, 7.0, near, far), g = (near, far) => two(v, 9.5, near, far), S = stand(v);
+  const seq = [
+    // 0..4 coming down: where leap_out left him, then the hind legs fold up under the rump, the forelegs reach down, tail up
+    { root: [0, 44], H: [-23, 50.5, 0], C: [24.5, 43, 0], neck: [17, 12, 0], hp: -0.15, F: f([59, 19, -8], [63, 23, -8]), G: g([-71, 41, -90, 18], [-68, 45, -90, 18]), tail: tl(20, 24, 28, 32, 36, 42, 50) },
+    { root: [23, 37], H: [-21.5, 52, 0], C: [24, 41.5, 0], neck: [17, 12, 0], hp: -0.20, F: f([56, 14, -16], [60, 17, -16]), G: g([-60, 46, -78, 30], [-57, 49, -78, 30]), tail: tl(28, 34, 40, 46, 52, 58, 66) },
+    { root: [46, 27], H: [-21, 53, 0], C: [23.5, 40, 0], neck: [17, 12, 0], hp: -0.24, F: f([54, 7, -20], [58, 10, -20]), G: g([-52, 43, -62, 50], [-49, 46, -62, 50]), tail: tl(38, 46, 54, 60, 66, 72, 80) },
+    { root: [69, 15], H: [-21, 53.5, 0], C: [23, 39, 0], neck: [16.5, 12, 0], hp: -0.24, F: f([51, -1, -24], [55, 2, -24]), G: g([-45, 38, -48, 68], [-42, 41, -48, 68]), tail: tl(48, 58, 66, 72, 78, 84, 92) },
+    { root: [92, 4], H: [-21, 54, 0], C: [22.5, 39, 0], neck: [16.5, 12, 0], hp: -0.18, earb: 0.25, F: f([50, -1.6, -20], [46, 0.6, -20]), G: g([-39, 33, -38, 82], [-36, 36, -38, 82]), tail: tl(56, 68, 78, 84, 90, 96, 104) },
+    // 5 front paws down, reaching; the rump still high, hind legs folded and swinging in
+    { root: [112, 0], clip: 1, H: [-22, 53, 0], C: [22, 39.5, 0], sag: -1, neck: [16, 13, 0], hp: -0.05, earb: 0.2, eye: [0.8, 0.8], F: f([38, 0, 0], [35, 0, 0]), G: g([-33, 24, -30, 95], [-30, 27, -30, 95]), tail: tl(62, 76, 86, 92, 96, 102, 112) },
+    // 6 hind paws down close behind the front ones: bunched, back arched, forelegs taking the weight
+    { root: [126, 0], clip: 1, H: [-17, 37, 0], C: [21, 34, 0], sag: -6, bel: [-3, 8, 19, 15, 21.5], neck: [15, 20, 0], hp: 0.08, earb: 0.1, eye: [0.74, 0.74], F: f([24, 0, 0], [21, 0, 0]), G: g([-13.5, 0, 0, 128], [-15.5, 0, 0, 128]), tail: tl(70, 84, 92, 96, 98, 100, 104) },
+    // 7 the settle: low, the body rolling on forward over the hind paws; the near front paw comes off to step
+    { root: [133, 0], clip: 1, H: [-21, 34, 0], C: [21, 36.5, 0], sag: -2, bel: [-3, 8.5, 20, 15, 21.5], neck: [15, 21, 0], hp: 0.05, earb: 0, hy: 0.22 * v, eye: [0.7, 0.7], pupil: 0.105, F: f([19, 2.5, -30], [14, 0, 0]), G: g([-20.5, 0, 0, 122], [-22.5, 0, 0, 122]), tail: tl(60, 76, 86, 92, 96, 102, 114) },
+    // 8, 9 up and two short steps out of it
+    { root: [139, 0], clip: 1, ry: 0.09, H: [-24, 40, 0], C: [20.5, 42, 0], sag: 0, neck: [13, 24, 0], hp: 0.04, earb: 0, ear: 0, hy: 0.32 * v, eye: [0.66, 0.66], pupil: 0.105, F: f([28, 4, -20], [8, 0.8, -12]), G: g([-26.5, 0, 0, 112], [-28.5, 0, 0, 112]), tail: tl(56, 74, 86, 92, 97, 106, 126) },
+    { root: [144, 0], clip: 1, ry: 0.11, H: [-25, 44.5, 0], C: [20, 46, 0], sag: 0.8, neck: [12, 26, 0], hp: 0.03, earb: 0, ear: 0, hy: 0.44 * v, eye: [0.64, 0.64], pupil: 0.105, F: f([27, 0, 0], [16, 4.5, -25]), G: g([-31.5, 0, 0, 104], [-33.5, 0, 0, 104]), tail: tl(56, 76, 88, 94, 99, 109, 133) },
+    // 10 standing: the hub pose (stand frame 0 without the breath)
+    { root: [146, 0], clip: 1, ry: S.ry, hy: S.hy, sag: S.sag, eye: S.eye, pupil: S.pupil, ear: 0, earb: 0 },
+  ];
+  return fly(v, seq[i]);
+}
+// sitting, he turns his head to the edge of the screen the other office is behind and looks: ears pricked, eyes wide,
+// the tail tip ticking. Starts and ends on sit frame 0 (like sit_blink); frames 3..6 are the look (hold / ping-pong them)
+function lookSide(v, i) {
+  const k = [0.30, 0.72, 0.95, 1, 1, 1, 1, 0.9, 0.55, 0.18][i], p = sit(v), S = sit(v);
+  p.hy = mix(S.hy, -0.10 * v, k); p.hp = mix(S.hp, 0.10, k); p.hr = 0.05 * v * sin(PI * k) * (i < 3 ? 1 : -1);
+  p.neck = [S.neck[0] + 2.4 * k, S.neck[1] + 1.4 * k, 0]; p.C = [S.C[0] + 0.8 * k, S.C[1] + 0.5 * k, 0];
+  p.earb = -0.30 * k; p.ear = -0.05 * k; p.earR = i === 4 ? -1.0 : 0; p.earL = i === 5 ? -0.8 : 0;
+  const e = mix(S.eye[0], 0.90, k); p.eye = [e, e]; p.pupil = mix(S.pupil, 0.125, k); p.whf = 1.6 * k;
+  p.tail = S.tail.map((s, j) => [s[0] + (j > 4 ? 16 * k * Math.max(0, sin(i * 1.9 + (j - 5) * 0.8)) : 0), s[1]]);
+  return p;
+}
+// jump up onto something `h` px higher (big = counter from the floor, small = radio from the counter)
+function jump(v, i, h, big) {
+  const S = stand(v), Cr = crouch(v);
+  const look = { ...S, hp: 0.36, neck: [16, 20.5, 0], eye: [0.9, 0.9], pupil: 0.11, tail: Cr.tail.map((s, j) => [s[0] + 36 + 6 * j, 0]), clip: 0 };
+  const deep = { ...Cr, H: [-19, 25, 0], C: [19.5, 29.5, 0], bel: [-3, 6, 20.5, 14.5, 22], G: [[-19, 0, -10, 0, 157], [-17, 0, 10, 0, 157]], ear: 0.0 };
+  // the push: the hind legs open right out - stifle and hock straighten, he goes up off his toes
+  const launch = big ? { ...Cr, H: [-12, 50, 0], C: [11, 81, 0], neck: [5, 22, 0], hp: 0.95,
+      F: [[37, 82, -5.5, 50], [40, 86, 5.5, 50]], G: [[-27, 0, -9.5, -14, 82], [-25, 0, 9.5, -14, 82]], tail: [[-52, 0], [-44, 0], [-36, 0], [-30, 0], [-24, 0], [-18, 0], [-10, 0]] }
+    : { ...Cr, H: [-16, 40, 0], C: [14, 62, 0], neck: [13, 19.5, 0], hp: 0.55,
+      F: [[30, h / K, -6.5, 0], [32.5, h / K, 6.5, 0]], G: [[-28, 0, -9.5, -10, 86], [-26, 0, 9.5, -10, 86]], tail: [[-30, 0], [-22, 0], [-14, 0], [-8, 0], [-2, 0], [6, 0], [14, 0]] };
+  const air1 = { ...launch, H: [-17, 32, 0], C: [12, 63, 0], F: [[37, 70, -5.5, 40], [40, 74, 5.5, 40]], G: [[-50, -6, -8, -70, 62], [-47, -4, 8, -70, 62]],
+    tail: [[-40, 0], [-34, 0], [-28, 0], [-22, 0], [-18, 0], [-14, 0], [-8, 0]], ear: 0.15, earb: 0.4 };
+  const air2 = big ? { ...Cr, H: [-19, 32, 0], C: [16, 49, 0], neck: [15, 16, 0], hp: 0.25, F: [[42, 36, -6, 28], [45, 38, 6, 28]], G: [[-41, 4, -8.5, -50, 70], [-38, 6, 8.5, -50, 70]],
+      tail: [[-20, 0], [-12, 0], [-4, 0], [4, 0], [10, 0], [16, 0], [22, 0]], ear: 0.1, earb: 0.3 }
+    : { ...Cr, H: [-19, 38, 0], C: [17, 50, 0], neck: [15.5, 17, 0], hp: 0.1, F: [[29, 21.5, -6.5, 0], [31.5, 21.5, 6.5, 0]], G: [[-42, 6, -9, -50, 72], [-39, 8, 9, -50, 72]],
+      tail: [[0, 0], [8, 0], [14, 0], [20, 0], [26, 0], [32, 0], [38, 0]] };
+  const landf = { ...Cr, H: [-20, 48, 0], C: [18, 40, 0], neck: [16.5, 17, 0], hp: -0.1, F: [[25, 0, -7, 0], [27, 0, 7, 0]], G: [[-20, 9, -9.5, -25, 120], [-17, 11, 9.5, -25, 120]],
+    tail: [[36, 0], [52, 0], [62, 0], [66, 0], [66, 0], [62, 0], [58, 0]], eye: [0.7, 0.7], pupil: 0.09 };
+  const landc = { ...Cr, H: [-20, 33, 0], C: [19.5, 36, 0], hp: -0.02, G: [[-23, 0, -10, 0, 134], [-21, 0, 10, 0, 134]], tail: [[44, 0], [62, 0], [74, 0], [80, 0], [84, 0], [92, 0], [108, 0]], eye: [0.66, 0.66], pupil: 0.085 };
+  const up = { ...S, clip: 0 };
+  let seq, root;
+  if (big) { seq = [look, Cr, deep, launch, air1, air2, landf, landc, up];
+    root = [[0, 0], [0, 0], [0, 0], [3, 0], [16, 0.36 * h], [30, 0.72 * h], [44, h], [48, h], [50, h]]; }
+  else { seq = [look, Cr, launch, air2, landf, landc, up];
+    root = [[0, 0], [0, 0], [2, 0], [11, 0.5 * h], [22, h], [25, h], [26, h]]; }     // 26 units = 28.6 px: kasim.rs' test wants the hop under 30
+  const p = { ...seq[i] }; p.root = root[i]; p.clip = (big ? [1, 1, 1, 0, 0, 0, 0, 1, 1] : [1, 1, 0, 0, 0, 1, 1])[i]; return p;    // cut at the plane while he stands on it
+}
+// jump down `h` px
+function drop(v, i, h, big) {
+  const S = stand(v), Cr = crouch(v);
+  const peer = { ...S, H: [-22, 42, 0], C: [20, 33, 0], neck: [17.5, 13.5, 0], hp: -0.62, hy: 0.12 * v, eye: [0.9, 0.9], pupil: 0.11, G: [[-27, 0, -10, 0, 118], [-25, 0, 10, 0, 118]],
+    tail: [[30, 0], [42, 0], [50, 0], [56, 0], [60, 0], [66, 0], [74, 0]], clip: 0 };
+  const reach = big ? { ...peer, H: [-14, 37, 0], C: [16, 6, 0], neck: [13, -13, 0], hp: -1.0, F: [[25, -35, -6, -68], [27, -38, 6, -68]], G: [[-24, 0, -10, -5, 100], [-22, 0, 10, -5, 100]],
+      tail: [[64, 0], [72, 0], [78, 0], [82, 0], [84, 0], [86, 0], [90, 0]] }
+    : { ...peer, H: [-15, 33, 0], C: [16, 3, 0], neck: [14.5, 3, 0], hp: -0.5, F: [[30, -h / K, -6.5, 0], [32.5, -h / K, 6.5, 0]], G: [[-25, 0, -10, -4, 102], [-23, 0, 10, -4, 102]],
+      tail: [[58, 0], [68, 0], [76, 0], [82, 0], [86, 0], [90, 0], [96, 0]] };
+  // off the edge: the hind legs trail out straight behind and above him, then fold as the front paws come down
+  const fall1 = { ...reach, H: [-16, 51, 0], C: [13, 23, 0], neck: [13.5, -9, 0], hp: -0.9, F: [[27, -14, -6, -62], [29, -17, 6, -62]], G: [[-38, 49, -8, 30, 140], [-35, 52, 8, 30, 140]],
+    tail: [[78, 0], [86, 0], [92, 0], [96, 0], [98, 0], [100, 0], [104, 0]], ear: 0.1, earb: 0.4 };
+  const fall2 = { ...fall1, H: [-18, 52, 0], C: [15, 33, 0], neck: [15.5, 2, 0], hp: -0.5, F: [[33, -4, -6.5, -40], [35.5, -6, 6.5, -40]], G: [[-39, 46, -8, 20, 140], [-36, 49, 8, 20, 140]] };
+  const landf = { ...Cr, H: [-19, 50, 0], C: [18, 29, 0], neck: [17, 13, 0], hp: 0.1, F: [[27, 0, -7, 0], [29, 0, 7, 0]], G: [[-33, 26, -9, 15, 135], [-30, 29, 9, 15, 135]],
+    tail: [[70, 0], [82, 0], [90, 0], [96, 0], [100, 0], [106, 0], [112, 0]], eye: [0.7, 0.7], pupil: 0.09 };
+  const landc = { ...Cr, H: [-20, 32, 0], C: [19.5, 34, 0], hp: 0.0, G: [[-23, 0, -10, 0, 134], [-21, 0, 10, 0, 134]], tail: [[48, 0], [66, 0], [78, 0], [84, 0], [88, 0], [96, 0], [112, 0]], eye: [0.66, 0.66], pupil: 0.085 };
+  const up = { ...S, clip: 0 };
+  let seq, root;
+  if (big) { seq = [{ ...S, clip: 0 }, peer, reach, fall1, fall2, landf, landc, up];
+    root = [[0, 0], [1, 0], [5, 0], [22, -0.42 * h], [36, -0.86 * h], [44, -h], [48, -h], [50, -h]]; }
+  else { seq = [{ ...S, clip: 0 }, peer, reach, landf, landc, up];
+    root = [[0, 0], [1, 0], [4, 0], [20, -h], [24, -h], [26, -h]]; }
+  const p = { ...seq[i] }; p.root = root[i]; p.clip = (big ? [1, 1, 0, 0, 0, 0, 1, 1] : [1, 1, 0, 0, 1, 1])[i]; return p;
+}
+// sitting at the machine, patting the keys with alternating front paws; KEY = where a paw lands (cat-local)
+const KEY = [31, 8.6];
+function typing(v, i) {
+  const p = sit(v);
+  p.H = [-9.5, 17, 0]; p.C = [11.5, 42.5, 0]; p.neck = [8.5, 22.5, 0]; p.hp = -0.46; p.hy = 0.34 * v; p.ry = 0.26; p.eye = [0.52, 0.52];
+  // paw heights above the key plane: frames 0..7 (R = his right paw)
+  const R = [0, 6, 11, 9, 4, 0, 6.5, 11][i], L = [11, 8, 2.5, 0, 6, 11, 6.5, 2][i];
+  const kx = [0, 0, 0, -2, -2, 2, 2, 2][i];
+  p.F = [[KEY[0] - 1.5 + kx * 0.6, KEY[1] + L, -6.0, L > 0.5 ? -18 : -6], [KEY[0] + kx, KEY[1] + R, 6.0, R > 0.5 ? -18 : -6]];
+  p.hp += 0.05 * (R < 1 || L < 1 ? 1 : 0); p.C[1] -= 0.5 * (R < 1 || L < 1 ? 1 : 0);
+  p.tail = p.tail.map((s, j) => [s[0] + (j > 4 ? 12 * Math.max(0, sin(tw(i, 8) + (j - 5))) : 0), s[1]]);
+  p.down = [L < 0.5 ? 1 : 0, R < 0.5 ? 1 : 0];
+  return p;
+}
+// head-boop: he leans in, pushes his forehead up along something and holds it there, eyes shut, tail quivering
+function boop(v, i) {
+  const k = [0.25, 0.6, 0.9, 1, 1, 1, 0.95, 0.7, 0.4, 0.12][i], r = [0, 0.1, 0.4, 0.8, 1, 0.7, 0.3, 0.1, 0, 0][i];
+  const p = stand(v);
+  p.C = [p.C[0] + 2.5 * k, p.C[1] + 0.8 * k, 0]; p.H = [p.H[0] + 1.5 * k, p.H[1] - 0.4 * k, 0];
+  p.neck = [p.neck[0] + 5.0 * k, p.neck[1] - 6.4 * k + 4.2 * r, 0]; p.hp = 0.03 - 0.34 * k + 0.42 * r;      // v5: he stands 5.4 px taller, the brow still lands where v4's did p.hr = 0.42 * v * r; p.hy = (0.52 - 0.22 * k) * v;
+  const e = 0.70 * (1 - Math.min(1, k * 1.5)); p.eye = [e, e]; p.ear = 0.18 * k; p.earb = 0.2 * k;
+  p.G = [[-35.5, 0, -10.5, 0, MA0 - 5 * k], [-33.5, 0, 10.5, 0, MA0 - 5 * k]];
+  p.tail = T_UP.map((s, j) => [s[0] + 8 * k * (j > 2 ? 1 : 0) + (k > 0.9 ? 3 * (i % 2 ? 1 : -1) * (j / 6) : 0), 0]);
+  return p;
+}
+// being petted on the radio (v3): the man's hand comes across low, at the height of his own shoulder. Kasım turns his
+// face to the room and lifts his crown into the palm (frames 0..2); the hand runs down the nape to the shoulders (3..7)
+// while he ducks under the forearm with his chin on his paws, then it lifts and comes back (8..11) and his head comes
+// up to meet it. Eyes shut, ears give way, the shoulders rise under the palm, the tail curls.
+const PET_N = 12;
+const petHand = (i) => {                             // 0 = on the head .. 1 = the shoulders, lift = palm height above the fur
+  const s = [0.0, 0.03, 0.10, 0.24, 0.42, 0.60, 0.78, 0.92, 0.80, 0.50, 0.22, 0.05][i], lift = [0.6, 0, 0, 0, 0, 0, 0, 0.3, 3.0, 4.6, 3.8, 2.0][i];
+  return { s, lift, on: lift < 0.5 ? 1 : 0 };
+};
+function petted(v, i) {
+  const p = radio(v), h = petHand(i), a = tw(i, PET_N);
+  const onHead = Math.max(0, 1 - h.s / 0.22) * h.on, onNeck = Math.max(0, 1 - Math.abs(h.s - 0.32) / 0.25) * h.on, onBack = Math.max(0, 1 - Math.abs(h.s - 0.72) / 0.35) * h.on;
+  const lean = 0.55 + 0.45 * (0.5 + 0.5 * cos(a));               // he keeps leaning toward the hand, most as it arrives
+  // the forearm has to pass over his head to get to the shoulders: as soon as the palm leaves the crown he ducks right
+  // under it, chin down on his paws, so his face is never behind the sleeve
+  const dk = Math.min(1, Math.max(0, (h.s - 0.07) / 0.27)), duck = dk * dk * (3 - 2 * dk);
+  p.neck = [mix(10.6 - 0.4 * lean, 10.0, duck), mix(5.6 + 1.3 * lean - 0.8 * onHead, 2.8, duck), mix(1.5, 3.0, duck) * v];
+  p.hp = mix(0.10 + 0.12 * lean - 0.08 * onHead, -0.04, duck); p.hy = mix(1.26 + 0.06 * lean, 1.32, duck) * v; p.hr = mix(0.14 * lean, 0.20, duck) * v;
+  p.eye = [0.0, 0.0]; p.ear = 0.20 + 0.50 * onHead + 0.2 * onNeck; p.earb = 0.20 + 0.45 * onHead;
+  const R0 = radio(v); p.sag = R0.sag - 1.3 * onBack - 0.6 * onNeck; p.rB = R0.rB - 1.2 + 0.5 * onBack; p.C = [R0.C[0], R0.C[1] + 0.9 * onNeck + 0.5 * onBack, 0]; p.H = [...R0.H];
+  const curl = 0.5 - 0.5 * cos(a + 0.6);                          // slow tail curl: the hanging tip comes up and round
+  p.tail = HANG.map((s, j) => [s[0] + (j > 2 ? (j - 2) / 4 * 62 * curl : 0) + (j === 2 ? 8 * curl : 0), 0]);
+  p.whf = 1.2 * lean;
+  return p;
+}
+// where the palm is on him (cat-local, facing right), frame i: crown -> nape -> shoulders
+function petPath(i, w) {
+  const h = petHand(i);
+  const A = [w.headTop[0] - 0.5, w.headTop[1] - 0.6, 0], B = [14.5, 36.0, 0], Cc = [6.0, 36.7, 0];
+  const pt = h.s < 0.3 ? mix3(A, B, h.s / 0.3) : mix3(B, Cc, (h.s - 0.3) / 0.7);
+  return [pt[0], pt[1] + h.lift, h.on];
+}
+
+// ------------------------------------------------------------------ rendering
+// view = [x0, y0, w, h] in screen units around the anchor (y up), px = pixels per unit
+function draw(pose, facing, view, px, opt = {}) {
+  const v = facing === 'L' ? -1 : 1;
+  const th = facing === 'L' ? PI - pose.ry : pose.ry;
+  const local = buildCat(pose);
+  const w = toWorld(local, opt.yaw ?? th, [0, 0, 0]);
+  upload(w);
+  const W = Math.round(view[2] * px), Hh = Math.round(view[3] * px);
+  renderer.setSize(W, Hh, false);
+  mat.uniforms.uView.value.set(view[0], view[1], view[2], view[3]); mat.uniforms.uRes.value.set(W, Hh);
+  mat.uniforms.uGround.value = pose.clip ? 0 : -1e4;
+  // his eyes: uFace.x = his left eye (-z local)
+  mat.uniforms.uFace.value.set(pose.eye[0], pose.eye[1], pose.pupil, 0);
+  mat.uniforms.uStyle.value = opt.flat ? 0 : 1;
+  if (opt.maxn) mat.uniforms.uN.value = Math.min(opt.maxn, w.length);
+  renderer.render(scene, cam);
+  const marks = {}; for (const k of ['tailTip', 'headTop', 'head', 'nose', 'brow']) marks[k] = toScreen(w[k]).map((x) => +x.toFixed(2));
+  return { w, marks, v };
+}
+const VIEW = [-124, -74, 244, 236];      // Neo: 20 units taller than Kasım's (the plume and the fur reach higher in jump_down / leap_in)
+// his size, model units -> plate px (for atlas.json)
+window.sizeInfo = () => { const S = stand(1), w = toWorld(buildCat(S), 0, [0, 0, 0]);
+  const midy = 0.5 * (S.H[1] + S.C[1]), top = Math.max(...w.back.map((q) => q[1]));
+  return { nose_to_rump: +(w.nose[0] + (5 + S.rH - 0.8 - S.H[0]) * K).toFixed(1), back_height: +top.toFixed(1), back_line: w.back.map((q) => +q[1].toFixed(1)), head_top: +w.headTop[1].toFixed(1), ears_height: +w.earTip[1].toFixed(1),
+    head_width: +(2 * 11.8 * HS * K).toFixed(1), body_depth: +((top / K - (midy - S.bel[1] - S.bel[3])) * K).toFixed(1), body_width: +(2 * S.bel[4] * K).toFixed(1),
+    belly_clearance: +((midy - S.bel[1] - S.bel[3]) * K).toFixed(1), tail_len: +(7 * 8.6 * K).toFixed(1), leg: LEG5, K,
+    hip: +((S.H[1] + LEG5.hy) * K).toFixed(1), hock: +((3.5 + LEG5.mt * sin(S.G[0][4] * D)) * K).toFixed(1), shoulder: +((S.C[1] - 4.5) * K).toFixed(1) }; };
+window.clipInfo = () => Object.fromEntries(Object.entries(CLIPS).map(([k, c]) => [k, { n: c.n, fps: c.fps, loop: !!c.loop, only: c.only || null, stride: +((c.stride || 0) * K).toFixed(2), height: c.height || 0 }]));
+window.frame = (name, i, facing, px, opt = {}) => {
+  const c = CLIPS[name], v = facing === 'L' ? -1 : 1;
+  const pose = c.f(i, c.n, v);
+  const r = draw(pose, facing, opt.view || VIEW, px, opt);
+  const meta = { root: pose.root ? [+(pose.root[0] * K).toFixed(2), pose.root[1]] : [0, 0], marks: r.marks, hind: r.w.hind.map((ch) => ch.map((q) => toScreen(q).map((x) => +x.toFixed(2)))) };
+  if (pose.down) meta.down = pose.down;
+  if (name === 'type') { const kp = toWorld(Object.assign([{ ty: 0, a: [KEY[0], KEY[1], 0], b: [0, 0, 0], f: X, u: Y, o: [0, 0, 0] }], { tailTip: [0, 0, 0], headTop: [0, 0, 0], head: [0, 0, 0], nose: [0, 0, 0], brow: [0, 0, 0], earTip: [0, 0, 0] }), facing === 'L' ? PI - pose.ry : pose.ry, [0, 0, 0]); meta.key = toScreen(kp[0].a).map((x) => +x.toFixed(2)); }
+  if (name === 'pet' || name === 'pet_in' || name === 'pet_out') {
+    const local = buildCat(pose); const pp = petPath(name === 'pet' ? i : 0, local);
+    const wq = [K * pp[0] * cos(pose.ry), K * pp[1], K * pp[0] * sin(pose.ry)];
+    meta.hand = [...toScreen(wq).map((x) => +x.toFixed(2)), pp[2]];
+  }
+  return { png: renderer.domElement.toDataURL('image/png'), meta, view: opt.view || VIEW, px };
+};
+// a free pose for studies / the likeness board: name = stand|sit|loaf|radio|sleep|stretch|sprawl, o = overrides, yaw = absolute
+window.study = (name, o, view, px, opt = {}) => {
+  const base = { stand, sit, loaf, radio, sleep, stretch, sprawl, crouch, perch }[name](opt.v ?? 1);
+  const pose = { ...base, ...o }; if (opt.noclip) pose.clip = 0;
+  mat.uniforms.uPitch.value = opt.pitch ?? PITCH; mat.uniforms.uNight.value = opt.night ?? 0; SHEAR = opt.pitch === undefined || opt.pitch === PITCH ? 1 : 0;
+  draw(pose, opt.facing || 'R', view, px, opt);
+  mat.uniforms.uPitch.value = PITCH; mat.uniforms.uNight.value = 1; SHEAR = 1;
+  return renderer.domElement.toDataURL('image/png');
+};
+window.ready = true;
+</script></body></html>

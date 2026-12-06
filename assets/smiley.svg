@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- n4-office: an original night-shift smiley (owner 2026-12-02: yellow grunge smiley under the X screen).
+       Hand-drawn feel: lopsided disc, one wide eye, one sleepy eye (open all night), a crooked grin, one paint drip. -->
+  <defs>
+    <filter id="rough" x="-10%" y="-10%" width="120%" height="120%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="2" seed="7" result="n"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="7"/>
+    </filter>
+  </defs>
+  <g filter="url(#rough)">
+    <!-- paint drip, under the disc -->
+    <path d="M150 200 C150 214 146 226 149 238 C151 246 159 246 160 238 C162 226 158 214 160 200 Z" fill="#f2c80f"/>
+    <!-- the disc, slightly egg-shaped -->
+    <path d="M128 18 C190 16 238 62 236 126 C234 190 188 234 126 236 C64 238 20 194 20 128 C20 64 66 20 128 18 Z"
+          fill="#f6d117" stroke="#1b1407" stroke-width="9" stroke-linejoin="round"/>
+    <!-- wide-awake eye -->
+    <ellipse cx="86" cy="98" rx="17" ry="22" fill="#1b1407"/>
+    <circle cx="91" cy="90" r="5" fill="#f6d117"/>
+    <!-- sleepy eye: a heavy lid line over a half-moon -->
+    <path d="M146 100 C156 112 182 112 192 100" fill="none" stroke="#1b1407" stroke-width="10" stroke-linecap="round"/>
+    <path d="M150 104 C160 120 178 120 188 104 Z" fill="#1b1407"/>
+    <!-- crooked grin, higher on one side -->
+    <path d="M62 150 C82 192 140 206 194 160" fill="none" stroke="#1b1407" stroke-width="10" stroke-linecap="round"/>
+    <path d="M58 142 L66 156 M190 152 L200 166" stroke="#1b1407" stroke-width="8" stroke-linecap="round"/>
+  </g>
+</svg>

@@ -1,0 +1,186 @@
+<!doctype html>
+<!-- Sprite bake for n4-office: the web dwarfs (n4-termwall/dwarfs.js) rendered pose by pose onto a transparent atlas.
+     The builder, materials, lights and the canvas filter are copied verbatim from dwarfs.js so the native look matches.
+     Served from ~/Projects by tools/bake_dwarfs.mjs; three.js comes from n4-termwall/vendor. -->
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:transparent}</style></head><body>
+<script type="module">
+import * as THREE from '/n4-termwall/vendor/three.module.js';
+
+const PPU = 2;                       // atlas pixels per painting unit (runtime scale on 1080p is ~1.49)
+const CW = 130, CH = 215;            // cell in painting units
+const AX = 65, AY = 205;             // feet anchor inside the cell (painting units from the cell's top-left)
+
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.setClearColor(0x000000, 0);
+renderer.setPixelRatio(1);
+renderer.setSize(CW * PPU, CH * PPU, false);
+const scene = new THREE.Scene();
+const camera = new THREE.OrthographicCamera(-AX, CW - AX, AY, AY - CH, -2000, 2000);   // y up; feet at y = 0
+camera.position.set(0, 0, 1000);
+
+// ---- verbatim from dwarfs.js ----
+scene.add(new THREE.HemisphereLight(0x8fa6b8, 0x2a2118, 1.1));
+const shop = new THREE.DirectionalLight(0xffe3a8, 2.2); shop.position.set(200, 300, -600); scene.add(shop);
+const night = new THREE.DirectionalLight(0x9fb4d0, 0.9); night.position.set(-300, 500, 800); scene.add(night);
+const ramp = new THREE.DataTexture(new Uint8Array([70, 70, 70, 255, 150, 150, 150, 255, 235, 235, 235, 255]), 3, 1);
+ramp.minFilter = ramp.magFilter = THREE.NearestFilter; ramp.needsUpdate = true;
+const mat = (c, e) => new THREE.MeshToonMaterial({ color: c, gradientMap: ramp, emissive: e || 0x000000 });
+
+function dwarf(o) {
+  const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
+  const add = (geo, m, x, y, z, parent = body) => { const k = new THREE.Mesh(geo, m); k.position.set(x, y, z); parent.add(k); return k; };
+  const legs = [-8, 8].map((x) => {
+    const hip = new THREE.Group(); hip.position.set(x, 30, 0); body.add(hip);
+    add(new THREE.CylinderGeometry(6, 6.5, 24, 10), mat(o.trousers), 0, -12, 0, hip);
+    add(new THREE.BoxGeometry(14, 8, 20), mat(0x2a1a10), 0, -26, 4, hip);
+    return hip;
+  });
+  add(new THREE.CylinderGeometry(17, 24, 44, 16), mat(o.coat), 0, 50, 0);
+  add(new THREE.TorusGeometry(19.5, 2.4, 6, 20), mat(0x3a2414), 0, 42, 0).rotation.x = Math.PI / 2;
+  add(new THREE.BoxGeometry(7, 6, 3), mat(0xc9a24a), 0, 42, 20);
+  const arms = [-1, 1].map((sd) => {
+    const sh = new THREE.Group(); sh.position.set(sd * 21, 68, 0); body.add(sh);
+    add(new THREE.CapsuleGeometry(5.5, 22, 4, 8), mat(o.coat), 0, -14, 0, sh);
+    add(new THREE.SphereGeometry(5.5, 10, 8), mat(0xe0a882), 0, -30, 0, sh);
+    return sh;
+  });
+  const head = new THREE.Group(); head.position.set(0, 86, 0); body.add(head);
+  add(new THREE.SphereGeometry(16, 20, 16), mat(0xe9b493), 0, 0, 0, head);
+  add(new THREE.SphereGeometry(5, 10, 8), mat(0xd98f6e), 0, -1, 16, head);
+  for (const x of [-6, 6]) add(new THREE.SphereGeometry(1.8, 8, 6), mat(0x1a1410), x, 4, 14, head);
+  const beard = add(new THREE.ConeGeometry(15, 36, 14), mat(o.beard), 0, -20, 8, head); beard.rotation.x = Math.PI + 0.25;
+  add(new THREE.CylinderGeometry(9, 9, 5, 12), mat(o.beard), 0, -6, 10, head).rotation.x = Math.PI / 2;
+  const hat = add(new THREE.ConeGeometry(17, 50, 16), mat(o.hat), 0, 32, -2, head); hat.rotation.x = -0.28; hat.rotation.z = o.tilt;
+  add(new THREE.TorusGeometry(16.5, 3, 6, 20), mat(o.hat), 0, 9, -1, head).rotation.x = Math.PI / 2;
+  if (o.star) {
+    const st = new THREE.Group(); st.position.set(0, 58, -10); head.add(st);
+    const sm = new THREE.MeshBasicMaterial({ color: 0xbfe0ff });
+    for (const r of [0, Math.PI / 2]) { const k = new THREE.Mesh(new THREE.OctahedronGeometry(5, 0), sm); k.scale.set(0.35, 1.6, 0.35); k.rotation.z = r; st.add(k); }
+    const pl = new THREE.PointLight(0x9cc8ff, 500, 110, 2); st.add(pl); o.starObj = st;
+  }
+  if (o.lantern) {
+    const l = new THREE.Group(); l.position.set(0, -36, 2); arms[1].add(l);
+    add(new THREE.BoxGeometry(8, 11, 8), new THREE.MeshBasicMaterial({ color: 0xffd27a }), 0, -6, 0, l);
+    add(new THREE.BoxGeometry(10, 2, 10), mat(0x2a1a10), 0, 0, 0, l);
+    const pl = new THREE.PointLight(0xffc870, 900, 140, 2); pl.position.set(0, -6, 10); l.add(pl);
+  }
+  if (o.wings) {                                                                           // Hermes: the winged cap
+    const wm = mat(0xf2efe6);
+    for (const sd of [-1, 1]) {
+      const w = new THREE.Group(); w.position.set(sd * 17, 13, -2); w.rotation.set(-0.75, sd * 0.55, sd * -0.45); head.add(w);
+      [[0, 0, 19], [0, 6, 15], [0, 11.5, 10.5]].forEach(([x, y, l], k) => {
+        const f = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), wm); f.scale.set(1.6, 3 - k * 0.4, l); f.position.set(x, y, -l * 0.6); w.add(f);
+      });
+    }
+  }
+  if (o.screen) {                                                                          // OpenCode: a little terminal on his chest
+    add(new THREE.BoxGeometry(15, 11, 2.5), new THREE.MeshBasicMaterial({ color: 0x101413 }), 0, 57, 21.5).rotation.x = -0.12;
+    add(new THREE.BoxGeometry(3, 1.6, 1), new THREE.MeshBasicMaterial({ color: 0x7cff9a }), -4.5, 58.5, 23).rotation.x = -0.12;
+    add(new THREE.BoxGeometry(5, 1.6, 1), new THREE.MeshBasicMaterial({ color: 0x7cff9a }), 1.5, 58.5, 23).rotation.x = -0.12;
+    add(new THREE.BoxGeometry(2.2, 3.2, 1), new THREE.MeshBasicMaterial({ color: 0xd8ffe2 }), -4.5, 54.5, 23).rotation.x = -0.12;
+  }
+  const board = new THREE.Group(); board.position.set(0, 128, 14); board.scale.setScalar(0.001); body.add(board);
+  add(new THREE.BoxGeometry(78, 52, 3), mat(0x5a3a22), 0, 0, 0, board);
+  add(new THREE.BoxGeometry(70, 44, 1), new THREE.MeshBasicMaterial({ color: 0xe9e1c6 }), 0, 0, 2, board);
+  add(new THREE.BoxGeometry(3, 40, 3), mat(0x5a3a22), 0, -44, 0, board);
+  const sh = new THREE.Mesh(new THREE.CircleGeometry(1, 24), new THREE.MeshBasicMaterial({ color: 0x050807, transparent: true, opacity: 0.42, depthWrite: false }));
+  sh.scale.set(30 * o.scale, 6 * o.scale, 1); scene.add(sh);
+  body.rotation.x = 0.16;
+  root.scale.setScalar(o.scale);
+  scene.add(root);
+  return { root, body, legs, arms, head, sh, board, ...o };
+}
+const DEFS = [
+  { id: 'gingerjarv', name: 'GingerJarv', coat: 0x8a3b1e, trousers: 0x3b2a22, beard: 0xd2692a, hat: 0xb5541f, tilt: 0.12, scale: 1.2 },
+  { id: 'jarv', name: 'Jarv', coat: 0x1f4a3e, trousers: 0x2a2f30, beard: 0xd8d8d0, hat: 0x2f7d74, tilt: -0.1, scale: 1.1, lantern: true },
+  { id: 'bluejarv', name: 'BlueJarv', coat: 0x24407e, trousers: 0x262a36, beard: 0x3a2a22, hat: 0x5d8fd6, tilt: 0.06, scale: 1.15, star: true },
+  // owner 2026-12-03: two more - Hermes (Hermes Agent on monster, winged cap) and OpenCode (the opencode workers)
+  { id: 'hermes', name: 'Hermes', coat: 0x5b3f86, trousers: 0x2c2433, beard: 0xe8e2d4, hat: 0xc9a640, tilt: 0.1, scale: 1.12, wings: true },
+  { id: 'opencode', name: 'OpenCode', coat: 0x2c2c30, trousers: 0x1e1e22, beard: 0xbdbdb5, hat: 0xe6e6e0, tilt: -0.05, scale: 1.05, screen: true },
+];
+const ONLY = new URLSearchParams(location.search).get('only');          // ?only=hermes,opencode: bake just these
+// ---- end verbatim ----
+
+// Rows of 8 cells (painting-unit cell CW x CH, feet at AX,AY). Parameters are what tick() in dwarfs.js settles on.
+// tint p: inside the shop materials are multiplied toward WARM (dwarfs.js tint()); the contact shadow is its own cell.
+const WARM = new THREE.Color(0.86, 0.74, 0.6);
+const IN_K = 0.62;
+const ROWS = [
+  ['walk', 8], ['wavewalk', 8], ['inwalk', 8], ['away', 8], ['toward', 8],
+  ['misc', ['front', 'look', 'side', 'sit0', 'sit1', 'sit2', 'desk', 'shadow']],
+  ['misc2', ['board', 'wave0', 'wave1']],
+];
+const CELLS = [];                                             // [name, row, col]
+ROWS.forEach(([r, n], ri) => (Array.isArray(n) ? n : [...Array(n).keys()].map((k) => r + k)).forEach((nm, ci) => CELLS.push([nm, ri, ci])));
+
+function deskFor(d) {                                          // verbatim geometry from dwarfs.js deskFor(), at the dwarf's own scale
+  const g = new THREE.Group(), wood = mat(0x4a2c18), dark = mat(0x1c201d);
+  const box = (w, h, dd, m, x, y, z) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, dd), m); b.position.set(x, y, z); g.add(b); return b; };
+  box(74, 5, 30, wood, 0, 38, 30); box(74, 34, 3, wood, 0, 19, 44);
+  for (const x of [-35, 35]) box(4, 38, 28, wood, x, 19, 30);
+  box(30, 9, 16, dark, 0, 45, 30); box(22, 3, 4, dark, 0, 51, 24);
+  box(18, 14, 1, new THREE.MeshBasicMaterial({ color: 0xcfc6a8 }), 0, 55, 22).rotation.x = -0.25;
+  g.traverse((o) => { if (o.material && o.material.color) o.material.color.multiply(new THREE.Color(0.9, 0.8, 0.66)); });
+  g.scale.setScalar(d.scale); g.position.set(0, 0, 0); scene.add(g);
+  return g;
+}
+
+function pose(d, p) {
+  let yaw = Math.PI / 2 - 0.45, legs = [0, 0], arms = [0, d.lantern ? -0.35 : 0], bodyY = 0, headY = 0, headX = 0, board = 0.001, tint = 0;
+  let dwarfOn = true, deskOn = false, shadowOn = false, m;
+  const walk = (k, speedArms = true) => { const ph = k / 8 * Math.PI * 2, s = Math.sin(ph), amp = 0.55;
+    legs = [s * amp, -s * amp]; arms = [-s * amp * 0.8, d.lantern ? -0.35 + s * amp * 0.3 : s * amp * 0.8]; bodyY = Math.abs(Math.cos(ph)) * 3; };
+  if ((m = /^walk(\d)$/.exec(p))) walk(+m[1]);
+  else if ((m = /^wavewalk(\d)$/.exec(p))) { walk(+m[1]); arms[0] = -2.4; }                  // the greeting: arm up while passing
+  else if ((m = /^inwalk(\d)$/.exec(p))) { walk(+m[1]); yaw = Math.PI / 2 + 0.3; tint = 1; }   // inside: profile, a touch away
+  else if ((m = /^away(\d)$/.exec(p))) { walk(+m[1]); yaw = Math.PI; tint = 0.5; }            // through the door, going in
+  else if ((m = /^toward(\d)$/.exec(p))) { walk(+m[1]); yaw = 0.25; tint = 0.5; }             // coming out
+  else if (p === 'front') yaw = 0.25;
+  else if (p === 'look') yaw = Math.PI;
+  else if (p === 'side') yaw = Math.PI / 2 - 0.5;                                              // chatting, facing right
+  else if ((m = /^sit(\d)$/.exec(p))) {                                                        // at his desk, typing
+    const ty = [1, -1, 0][+m[1]];
+    yaw = 0; tint = 1; legs = [-1.45, -1.45]; arms = [-1.05 + ty * 0.14, -1.05 - ty * 0.14]; bodyY = -20 + Math.abs(ty) * 0.9; headX = 0.3; deskOn = true;
+  } else if (p === 'desk') { dwarfOn = false; deskOn = true; }
+  else if (p === 'shadow') { dwarfOn = false; shadowOn = true; }
+  else if (p === 'board') { yaw = 0; arms = [-2.7, -2.7]; board = 1; }
+  else if ((m = /^wave(\d)$/.exec(p))) { arms[0] = m[1] === '0' ? -2.4 : -2.0; }
+  d.root.visible = dwarfOn; d.desk.visible = deskOn; d.sh.visible = shadowOn;
+  d.root.rotation.y = yaw;
+  d.legs[0].rotation.x = legs[0]; d.legs[1].rotation.x = legs[1];
+  d.arms[0].rotation.x = arms[0]; d.arms[1].rotation.x = arms[1];
+  d.body.position.y = bodyY; d.head.rotation.y = headY; d.head.rotation.x = headX;
+  d.board.scale.setScalar(board);
+  if (d.starObj) { d.starObj.rotation.y = 0.6; }
+  const mul = new THREE.Color(1, 1, 1).lerp(WARM, tint);
+  for (const [mt, base] of d.mats) mt.color.copy(base).multiply(mul);
+}
+
+const NC = 8, NR = ROWS.length;
+const atlas = document.createElement('canvas'); atlas.width = CW * PPU * NC; atlas.height = CH * PPU * NR;
+const g = atlas.getContext('2d');
+window.bake = () => {
+  const out = {};
+  for (const def of DEFS.filter((d) => !ONLY || ONLY.split(',').includes(d.id))) {
+    while (scene.children.length > 3) scene.remove(scene.children[scene.children.length - 1]);
+    const d = dwarf({ ...def });
+    d.mats = []; d.root.traverse((o) => { if (o.material && o.material.isMeshToonMaterial) d.mats.push([o.material, o.material.color.clone()]); });
+    d.desk = deskFor(d);
+    d.root.position.set(0, 0, 0); d.sh.position.set(0, 1, -100);
+    g.clearRect(0, 0, atlas.width, atlas.height);
+    for (const [nm, r, c] of CELLS) {
+      pose(d, nm);
+      renderer.render(scene, camera);
+      g.filter = 'saturate(.88) contrast(.96) blur(.25px)';      // dwarfs.js canvas CSS filter
+      g.drawImage(renderer.domElement, c * CW * PPU, r * CH * PPU);
+      g.filter = 'none';
+    }
+    out[def.id] = atlas.toDataURL('image/png');
+  }
+  const cells = {}; for (const [nm, r, c] of CELLS) cells[nm] = [c * CW * PPU, r * CH * PPU];
+  return { png: out, meta: { ppu: PPU, cell: [CW * PPU, CH * PPU], anchor: [AX * PPU, AY * PPU], in_k: IN_K, cells,
+    dwarfs: DEFS.map((d) => ({ id: d.id, name: d.name, scale: d.scale, file: d.id + '.png' })) } };
+};
+window.ready = true;
+</script></body></html>
